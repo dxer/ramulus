@@ -1,10 +1,31 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { encodeQrMatrix } from "./QrCode.tsx";
-import { decodeQrFromImageData, decodeQrFromVideoFrame, requestQrCameraStream } from "./qr-decode.ts";
+import {
+  decodeQrFromFile,
+  decodeQrFromImageData,
+  decodeQrFromVideoFrame,
+  releaseQrScannerResources,
+  requestQrCameraStream,
+} from "./qr-decode.ts";
+
+const jsQrMock = vi.hoisted(() =>
+  vi.fn(
+    (
+      _pixels: Uint8ClampedArray,
+      _width: number,
+      _height: number,
+      _options?: { inversionAttempts?: "dontInvert" | "attemptBoth" },
+    ): { data: string } | null => null,
+  ),
+);
+vi.mock("jsqr", () => ({ default: jsQrMock }));
 
 afterEach(() => {
   vi.restoreAllMocks();
+  jsQrMock.mockClear();
+  jsQrMock.mockReturnValue(null);
+  releaseQrScannerResources();
 });
 
 function rasterize(
@@ -66,7 +87,7 @@ describe("qr-decode fallback", () => {
     expect(decodeQrFromImageData(image.rgba, image.width, image.height)).toBe(invite);
   });
 
-  it("requests HD rear camera first and retries baseline constraints on WebKit", async () => {
+  it("requests a 720p rear camera first and retries baseline constraints on WebKit", async () => {
     const getUserMedia = vi
       .fn()
       .mockRejectedValueOnce(Object.assign(new Error("too large"), { name: "OverconstrainedError" }))
@@ -78,8 +99,8 @@ describe("qr-decode fallback", () => {
     expect(getUserMedia).toHaveBeenNthCalledWith(1, {
       video: {
         facingMode: { ideal: "environment" },
-        width: { ideal: 1920, min: 1280 },
-        height: { ideal: 1080, min: 720 },
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
       },
       audio: false,
     });
@@ -89,9 +110,11 @@ describe("qr-decode fallback", () => {
     });
   });
 
-  it("samples a centered ROI before the full frame for video fallback", async () => {
+  it("limits each video decode to one 768px canvas sample and one jsQR call", async () => {
     const drawImage = vi.fn();
-    const getImageData = vi.fn(() => new ImageData(640, 640));
+    const getImageData = vi.fn(
+      (_sx: number, _sy: number, width: number, height: number) => new ImageData(width, height),
+    );
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
       drawImage,
       getImageData,
@@ -101,9 +124,88 @@ describe("qr-decode fallback", () => {
 
     await decodeQrFromVideoFrame(video);
 
-    expect(drawImage.mock.calls.length).toBeGreaterThanOrEqual(2);
-    expect(drawImage.mock.calls[0]?.[3]).toBeCloseTo(842.4, 0);
-    expect(drawImage.mock.calls[0]?.[4]).toBeCloseTo(842.4, 0);
-    expect(drawImage.mock.calls.at(-1)?.[1]).toBe(0);
+    expect(drawImage).toHaveBeenCalledTimes(1);
+    expect(getImageData).toHaveBeenCalledTimes(1);
+    expect(jsQrMock).toHaveBeenCalledTimes(1);
+    expect(drawImage.mock.calls[0]?.[3]).toBeCloseTo(810, 0);
+    expect(drawImage.mock.calls[0]?.[4]).toBeCloseTo(810, 0);
+    expect(getImageData.mock.calls[0]?.[2]).toBeLessThanOrEqual(768);
+    expect(getImageData.mock.calls[0]?.[3]).toBeLessThanOrEqual(768);
+  });
+
+  it("round-robins four lightweight video passes across frames", async () => {
+    const drawImage = vi.fn();
+    const getImageData = vi.fn(
+      (_sx: number, _sy: number, width: number, height: number) => new ImageData(width, height),
+    );
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      drawImage,
+      getImageData,
+      imageSmoothingEnabled: true,
+    } as unknown as CanvasRenderingContext2D);
+    const video = { readyState: 3, videoWidth: 1920, videoHeight: 1080 } as HTMLVideoElement;
+
+    await decodeQrFromVideoFrame(video);
+    await decodeQrFromVideoFrame(video);
+    await decodeQrFromVideoFrame(video);
+    await decodeQrFromVideoFrame(video);
+
+    expect(drawImage).toHaveBeenCalledTimes(4);
+    expect(getImageData).toHaveBeenCalledTimes(4);
+    expect(jsQrMock).toHaveBeenCalledTimes(4);
+    expect(drawImage.mock.calls.map((call) => call[3])).toEqual([810, 594, 810, 1920]);
+    expect(jsQrMock.mock.calls.map((call) => call[3]?.inversionAttempts)).toEqual([
+      "dontInvert",
+      "dontInvert",
+      "attemptBoth",
+      "dontInvert",
+    ]);
+  });
+
+  it("shrinks the scratch canvas and resets the round-robin pass", async () => {
+    const drawImage = vi.fn();
+    const getImageData = vi.fn(
+      (_sx: number, _sy: number, width: number, height: number) => new ImageData(width, height),
+    );
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      drawImage,
+      getImageData,
+      imageSmoothingEnabled: true,
+    } as unknown as CanvasRenderingContext2D);
+    const widthSetter = vi.spyOn(HTMLCanvasElement.prototype, "width", "set");
+    const heightSetter = vi.spyOn(HTMLCanvasElement.prototype, "height", "set");
+    const video = { readyState: 3, videoWidth: 1920, videoHeight: 1080 } as HTMLVideoElement;
+
+    await decodeQrFromVideoFrame(video);
+    releaseQrScannerResources();
+
+    expect(widthSetter.mock.calls.at(-1)?.[0]).toBe(1);
+    expect(heightSetter.mock.calls.at(-1)?.[0]).toBe(1);
+    await decodeQrFromVideoFrame(video);
+    expect(drawImage.mock.calls[1]?.[3]).toBeCloseTo(810, 0);
+  });
+
+  it("bounds album decoding to four jsQR passes at 1200px without upscaling", async () => {
+    const drawImage = vi.fn();
+    const getImageData = vi.fn(
+      (_sx: number, _sy: number, width: number, height: number) => new ImageData(width, height),
+    );
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      drawImage,
+      getImageData,
+      imageSmoothingEnabled: true,
+    } as unknown as CanvasRenderingContext2D);
+    const widthSetter = vi.spyOn(HTMLCanvasElement.prototype, "width", "set");
+    const bitmap = { width: 3000, height: 2000, close: vi.fn() } as unknown as ImageBitmap;
+    vi.stubGlobal("createImageBitmap", vi.fn().mockResolvedValue(bitmap));
+
+    const result = await decodeQrFromFile(new Blob(["photo"], { type: "image/jpeg" }));
+
+    expect(result.ok).toBe(false);
+    expect(drawImage).toHaveBeenCalledTimes(3);
+    expect(jsQrMock).toHaveBeenCalledTimes(4);
+    expect(getImageData.mock.calls.every((call) => call[2] <= 1200 && call[3] <= 1200)).toBe(true);
+    expect(widthSetter.mock.calls.at(-1)?.[0]).toBe(1);
+    expect(bitmap.close).toHaveBeenCalledTimes(1);
   });
 });

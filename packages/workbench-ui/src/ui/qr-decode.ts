@@ -870,7 +870,6 @@ let qrScratchCanvas: HTMLCanvasElement | null = null;
 
 interface RenderSourceOptions {
   maxDim?: number;
-  minDim?: number;
   sx?: number;
   sy?: number;
   sw?: number;
@@ -888,8 +887,8 @@ async function renderSourceToImageData(
   const sy = options.sy ?? 0;
   const sw = options.sw ?? width;
   const sh = options.sh ?? height;
-  const maxDim = options.maxDim ?? 1280;
-  const scale = Math.min(maxDim / Math.max(sw, sh), Math.max(1, (options.minDim ?? 0) / Math.max(sw, sh)));
+  const maxDim = options.maxDim ?? 1200;
+  const scale = Math.min(1, maxDim / Math.max(sw, sh));
   const w = Math.max(1, Math.round(sw * scale));
   const h = Math.max(1, Math.round(sh * scale));
   qrScratchCanvas ??= document.createElement("canvas");
@@ -903,80 +902,103 @@ async function renderSourceToImageData(
   return ctx.getImageData(0, 0, w, h);
 }
 
-async function decodeWithJsQr(data: Uint8ClampedArray, width: number, height: number): Promise<string | null> {
+type JsQrInversionAttempts = "dontInvert" | "attemptBoth";
+type JsQr = (
+  pixels: Uint8ClampedArray,
+  imageWidth: number,
+  imageHeight: number,
+  options?: { inversionAttempts?: JsQrInversionAttempts },
+) => { data: string } | null;
+
+let cachedJsQrPromise: Promise<JsQr | null> | null = null;
+
+function loadJsQr(): Promise<JsQr | null> {
+  cachedJsQrPromise ??= import("jsqr")
+    .then((module) => (module as unknown as { default?: JsQr }).default ?? (module as unknown as JsQr))
+    .catch(() => null);
+  return cachedJsQrPromise;
+}
+
+function runJsQr(
+  jsQR: JsQr,
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  inversionAttempts: JsQrInversionAttempts,
+): string | null {
   try {
-    type JsQr = (
-      pixels: Uint8ClampedArray,
-      imageWidth: number,
-      imageHeight: number,
-      options?: { inversionAttempts?: "attemptBoth" },
-    ) => {
-      data: string;
-    } | null;
-    const module = await import("jsqr");
-    const jsQR = (module as unknown as { default?: JsQr }).default ?? (module as unknown as JsQr);
-    const result = jsQR(data, width, height, { inversionAttempts: "attemptBoth" });
-    return result?.data?.trim() || null;
+    return jsQR(data, width, height, { inversionAttempts })?.data?.trim() || null;
   } catch {
-    // A failed lazy import should never disable the synchronous fallback.
     return null;
   }
 }
 
-function boostQrContrast(imageData: ImageData): Uint8ClampedArray {
-  const boosted = new Uint8ClampedArray(imageData.data.length);
-  for (let i = 0; i < imageData.data.length; i += 4) {
+function boostQrContrastInPlace(data: Uint8ClampedArray): void {
+  for (let i = 0; i < data.length; i += 4) {
     for (let channel = 0; channel < 3; channel++) {
-      const value = imageData.data[i + channel] ?? 0;
-      boosted[i + channel] = Math.max(0, Math.min(255, Math.round((value - 128) * 2.5 + 128)));
+      const value = data[i + channel] ?? 0;
+      data[i + channel] = Math.max(0, Math.min(255, Math.round((value - 128) * 2.5 + 128)));
     }
-    boosted[i + 3] = imageData.data[i + 3] ?? 255;
   }
-  return boosted;
 }
 
-async function decodeImageDataAsync(imageData: ImageData): Promise<string | null> {
-  const direct = await decodeWithJsQr(imageData.data, imageData.width, imageData.height);
-  if (direct) return direct;
-  const boosted = boostQrContrast(imageData);
-  return (
-    (await decodeWithJsQr(boosted, imageData.width, imageData.height)) ??
-    decodeQrFromImageData(imageData.data, imageData.width, imageData.height) ??
-    decodeQrFromImageData(boosted, imageData.width, imageData.height)
-  );
-}
-
-async function decodeCenteredCropPasses(
+async function renderCenteredCrop(
   source: CanvasImageSource,
   width: number,
   height: number,
-  options: { ratios?: readonly number[]; yCenters?: readonly number[] } = {},
-): Promise<string | null> {
+  ratio: number,
+): Promise<ImageData | null> {
   const minimum = Math.min(width, height);
-  const ratios = options.ratios ?? [0.28, 0.48, 0.72];
-  const yCenters = options.yCenters ?? (height > width * 1.35 ? [0.715, 0.5] : [0.58, 0.5]);
-  for (const ratio of ratios) {
-    const side = minimum * ratio;
-    for (const yCenter of yCenters) {
-      const sx = (width - side) / 2;
-      const sy = Math.max(0, Math.min(height - side, height * yCenter - side / 2));
-      const crop = await renderSourceToImageData(source, width, height, {
-        maxDim: 1600,
-        minDim: 1024,
-        sx,
-        sy,
-        sw: side,
-        sh: side,
-      });
-      if (!crop) continue;
-      const decoded = await decodeImageDataAsync(crop);
-      if (decoded) return decoded;
-    }
-  }
-  return null;
+  const side = minimum * ratio;
+  return renderSourceToImageData(source, width, height, {
+    maxDim: 1200,
+    sx: (width - side) / 2,
+    sy: (height - side) / 2,
+    sw: side,
+    sh: side,
+  });
 }
 
-/** Requests an HD rear-camera stream and retries with the baseline constraint on older WebKit. */
+async function decodeImageSourceWithJsQr(
+  source: CanvasImageSource,
+  width: number,
+  height: number,
+): Promise<string | null> {
+  const full = await renderSourceToImageData(source, width, height, { maxDim: 1200 });
+  if (!full) return null;
+  const jsQR = await loadJsQr();
+  if (!jsQR) return decodeQrFromImageData(full.data, full.width, full.height);
+
+  const direct = runJsQr(jsQR, full.data, full.width, full.height, "dontInvert");
+  if (direct) return direct;
+
+  const centered75 = await renderCenteredCrop(source, width, height, 0.75);
+  if (centered75) {
+    const decoded = runJsQr(jsQR, centered75.data, centered75.width, centered75.height, "dontInvert");
+    if (decoded) return decoded;
+  }
+
+  const centered50 = await renderCenteredCrop(source, width, height, 0.5);
+  if (centered50) {
+    const decoded = runJsQr(jsQR, centered50.data, centered50.width, centered50.height, "dontInvert");
+    if (decoded) return decoded;
+  }
+
+  boostQrContrastInPlace(full.data);
+  return runJsQr(jsQR, full.data, full.width, full.height, "attemptBoth");
+}
+
+let videoPassIndex = 0;
+
+export function releaseQrScannerResources(): void {
+  if (qrScratchCanvas) {
+    qrScratchCanvas.width = 1;
+    qrScratchCanvas.height = 1;
+  }
+  videoPassIndex = 0;
+}
+
+/** Requests a 720p rear-camera stream and retries with the baseline constraint on older WebKit. */
 export async function requestQrCameraStream(): Promise<MediaStream> {
   if (typeof navigator === "undefined" || typeof navigator.mediaDevices?.getUserMedia !== "function") {
     throw new DOMException("Camera is unavailable", "NotSupportedError");
@@ -984,8 +1006,8 @@ export async function requestQrCameraStream(): Promise<MediaStream> {
   const hdConstraints: MediaStreamConstraints = {
     video: {
       facingMode: { ideal: "environment" },
-      width: { ideal: 1920, min: 1280 },
-      height: { ideal: 1080, min: 720 },
+      width: { ideal: 1280 },
+      height: { ideal: 720 },
     },
     audio: false,
   };
@@ -1013,28 +1035,42 @@ export async function decodeQrFromVideoFrame(video: HTMLVideoElement): Promise<s
     }
   }
   try {
-    // The reticle covers a centered square. Decode that at native resolution
-    // first, then fall back to the full frame for codes outside the reticle.
-    const side = Math.min(video.videoWidth, video.videoHeight) * 0.78;
-    const roi = await renderSourceToImageData(video, video.videoWidth, video.videoHeight, {
-      maxDim: 1280,
-      sx: (video.videoWidth - side) / 2,
-      sy: (video.videoHeight - side) / 2,
-      sw: side,
-      sh: side,
-    });
-    if (roi) {
-      const decoded = await decodeImageDataAsync(roi);
-      if (decoded) return decoded;
+    const pass = videoPassIndex;
+    videoPassIndex = (videoPassIndex + 1) % 4;
+    const minimum = Math.min(video.videoWidth, video.videoHeight);
+    let imageData: ImageData | null;
+    let inversionAttempts: JsQrInversionAttempts = "dontInvert";
+    let enhance = false;
+    if (pass === 0 || pass === 2) {
+      const side = minimum * 0.75;
+      imageData = await renderSourceToImageData(video, video.videoWidth, video.videoHeight, {
+        maxDim: 768,
+        sx: (video.videoWidth - side) / 2,
+        sy: (video.videoHeight - side) / 2,
+        sw: side,
+        sh: side,
+      });
+      enhance = pass === 2;
+      inversionAttempts = pass === 2 ? "attemptBoth" : "dontInvert";
+    } else if (pass === 1) {
+      const side = minimum * 0.55;
+      imageData = await renderSourceToImageData(video, video.videoWidth, video.videoHeight, {
+        maxDim: 768,
+        sx: (video.videoWidth - side) / 2,
+        sy: (video.videoHeight - side) / 2,
+        sw: side,
+        sh: side,
+      });
+    } else {
+      imageData = await renderSourceToImageData(video, video.videoWidth, video.videoHeight, { maxDim: 768 });
     }
-    const tight = await decodeCenteredCropPasses(video, video.videoWidth, video.videoHeight, {
-      ratios: [0.48],
-      yCenters: [0.58, 0.5],
-    });
-    if (tight) return tight;
-    const full = await renderSourceToImageData(video, video.videoWidth, video.videoHeight, { maxDim: 1280 });
-    if (!full) return null;
-    return decodeImageDataAsync(full);
+    if (!imageData) return null;
+    const jsQR = await loadJsQr();
+    if (jsQR) {
+      if (enhance) boostQrContrastInPlace(imageData.data);
+      return runJsQr(jsQR, imageData.data, imageData.width, imageData.height, inversionAttempts);
+    }
+    return decodeQrFromImageData(imageData.data, imageData.width, imageData.height);
   } catch {
     return null;
   }
@@ -1054,92 +1090,65 @@ export async function decodeQrFromFile(file: File | Blob): Promise<QrDecodeResul
   }
 
   const Detector = getNativeBarcodeDetectorCtor();
-
-  // 1. Try ImageBitmap path first (fast, works off-DOM when available)
-  if (typeof createImageBitmap === "function") {
-    try {
-      const bitmap = await createImageBitmap(file);
-      try {
-        if (Detector) {
-          try {
-            const detector = new Detector({ formats: ["qr_code"] });
-            const codes = await detector.detect(bitmap);
-            const raw = codes.find((c) => c.rawValue?.trim())?.rawValue?.trim();
-            if (raw) return { ok: true, value: raw, engine: "native" };
-          } catch {
-            // Fall through to pure-JS canvas decode.
-          }
-        }
-        const imgData = await renderSourceToImageData(bitmap, bitmap.width, bitmap.height, { maxDim: 1600 });
-        if (imgData) {
-          const decoded = await decodeImageDataAsync(imgData);
-          if (decoded) return { ok: true, value: decoded, engine: "js" };
-          const centered = await decodeCenteredCropPasses(bitmap, bitmap.width, bitmap.height);
-          if (centered) return { ok: true, value: centered, engine: "js" };
-          const side = Math.min(bitmap.width, bitmap.height) * 0.88;
-          const crop = await renderSourceToImageData(bitmap, bitmap.width, bitmap.height, {
-            maxDim: 1600,
-            sx: (bitmap.width - side) / 2,
-            sy: (bitmap.height - side) / 2,
-            sw: side,
-            sh: side,
-          });
-          const cropDecoded = crop ? await decodeImageDataAsync(crop) : null;
-          if (cropDecoded) return { ok: true, value: cropDecoded, engine: "js" };
-          return { ok: false, reason: "not_found" };
-        }
-      } finally {
-        bitmap.close?.();
-      }
-    } catch {
-      // Fall through to HTMLImageElement path.
-    }
-  }
-
-  // 2. Fallback via ObjectURL + HTMLImageElement (Safari/WebKit & Firefox safe)
-  if (typeof URL === "undefined" || typeof URL.createObjectURL !== "function" || typeof Image === "undefined") {
-    return { ok: false, reason: "unsupported" };
-  }
-  const url = URL.createObjectURL(file);
   try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error("Image decode failed"));
-      el.src = url;
-    });
-    if (Detector) {
+    // 1. Try ImageBitmap path first (fast, works off-DOM when available).
+    if (typeof createImageBitmap === "function") {
       try {
-        const detector = new Detector({ formats: ["qr_code"] });
-        const codes = await detector.detect(img);
-        const raw = codes.find((c) => c.rawValue?.trim())?.rawValue?.trim();
-        if (raw) return { ok: true, value: raw, engine: "native" };
+        const bitmap = await createImageBitmap(file);
+        try {
+          if (Detector) {
+            try {
+              const detector = new Detector({ formats: ["qr_code"] });
+              const codes = await detector.detect(bitmap);
+              const raw = codes.find((c) => c.rawValue?.trim())?.rawValue?.trim();
+              if (raw) return { ok: true, value: raw, engine: "native" };
+            } catch {
+              // Fall through to the bounded pure-JS image passes.
+            }
+          }
+          const decoded = await decodeImageSourceWithJsQr(bitmap, bitmap.width, bitmap.height);
+          return decoded ? { ok: true, value: decoded, engine: "js" } : { ok: false, reason: "not_found" };
+        } finally {
+          bitmap.close?.();
+        }
       } catch {
-        // Fall through to pure-JS canvas decode.
+        // Fall through to HTMLImageElement for Safari/WebKit and Firefox.
       }
     }
-    const imageWidth = img.naturalWidth || img.width;
-    const imageHeight = img.naturalHeight || img.height;
-    const imgData = await renderSourceToImageData(img, imageWidth, imageHeight, { maxDim: 1600 });
-    if (!imgData) return { ok: false, reason: "unsupported" };
-    const decoded = await decodeImageDataAsync(imgData);
-    if (decoded) return { ok: true, value: decoded, engine: "js" };
-    const centered = await decodeCenteredCropPasses(img, imageWidth, imageHeight);
-    if (centered) return { ok: true, value: centered, engine: "js" };
-    const side = Math.min(imageWidth, imageHeight) * 0.88;
-    const crop = await renderSourceToImageData(img, imageWidth, imageHeight, {
-      maxDim: 1600,
-      sx: (imageWidth - side) / 2,
-      sy: (imageHeight - side) / 2,
-      sw: side,
-      sh: side,
-    });
-    const cropDecoded = crop ? await decodeImageDataAsync(crop) : null;
-    return cropDecoded ? { ok: true, value: cropDecoded, engine: "js" } : { ok: false, reason: "not_found" };
+
+    // 2. Fallback via ObjectURL + HTMLImageElement.
+    if (typeof URL === "undefined" || typeof URL.createObjectURL !== "function" || typeof Image === "undefined") {
+      return { ok: false, reason: "unsupported" };
+    }
+    const url = URL.createObjectURL(file);
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error("Image decode failed"));
+        el.src = url;
+      });
+      if (Detector) {
+        try {
+          const detector = new Detector({ formats: ["qr_code"] });
+          const codes = await detector.detect(img);
+          const raw = codes.find((c) => c.rawValue?.trim())?.rawValue?.trim();
+          if (raw) return { ok: true, value: raw, engine: "native" };
+        } catch {
+          // Fall through to the bounded pure-JS image passes.
+        }
+      }
+      const imageWidth = img.naturalWidth || img.width;
+      const imageHeight = img.naturalHeight || img.height;
+      const decoded = await decodeImageSourceWithJsQr(img, imageWidth, imageHeight);
+      return decoded ? { ok: true, value: decoded, engine: "js" } : { ok: false, reason: "not_found" };
+    } finally {
+      URL.revokeObjectURL(url);
+    }
   } catch {
     return { ok: false, reason: "decode_failed" };
   } finally {
-    URL.revokeObjectURL(url);
+    releaseQrScannerResources();
   }
 }
 
