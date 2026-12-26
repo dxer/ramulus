@@ -7404,6 +7404,7 @@ export const zhCN = {
   "host.pair.cameraResume": "继续预览",
   "host.pair.cameraScanTitle": "扫描 Host 二维码",
   "host.pair.cameraScanHint": "将摄像头对准电脑端展示的邀请二维码。",
+  "host.pair.cameraSlowHint": "还没识别到？请靠近一些、减少反光，或从相册选择二维码图片。",
   "host.pair.browserLinkNotice":
     "这似乎是浏览器配对链接（/pair#…），仅适用于同源 Web/H5 访问。要配对远程 Host，请在目标电脑的「设置 › 设备配对」中生成设备邀请。",
   "host.pair.openInBrowser": "在浏览器中打开",

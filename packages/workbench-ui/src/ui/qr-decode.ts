@@ -229,6 +229,163 @@ class BitReader {
   }
 }
 
+// Reed-Solomon helpers for the QR code's GF(256) codewords. Keeping this small
+// synchronous implementation means the exported image-data API remains usable
+// by callers that already decode a prepared frame synchronously. The async
+// camera/file paths additionally use jsQR for its full perspective locator.
+const GF_EXP = new Uint8Array(512);
+const GF_LOG = new Uint16Array(256);
+{
+  let x = 1;
+  for (let i = 0; i < 255; i++) {
+    GF_EXP[i] = x;
+    GF_LOG[x] = i;
+    x <<= 1;
+    if (x & 0x100) x ^= 0x11d;
+  }
+  for (let i = 255; i < GF_EXP.length; i++) GF_EXP[i] = GF_EXP[i - 255] ?? 0;
+}
+
+function gfMul(a: number, b: number): number {
+  if (!a || !b) return 0;
+  return GF_EXP[(GF_LOG[a] ?? 0) + (GF_LOG[b] ?? 0)] ?? 0;
+}
+
+function gfInv(a: number): number {
+  if (!a) return 0;
+  return GF_EXP[255 - (GF_LOG[a] ?? 0)] ?? 0;
+}
+
+function gfDiv(a: number, b: number): number {
+  if (!a || !b) return 0;
+  const exponent = (GF_LOG[a] ?? 0) - (GF_LOG[b] ?? 0);
+  return GF_EXP[(exponent + 255) % 255] ?? 0;
+}
+
+function gfPow(base: number, exponent: number): number {
+  if (exponent === 0) return 1;
+  if (!base) return 0;
+  const power = ((GF_LOG[base] ?? 0) * exponent) % 255;
+  return GF_EXP[(power + 255) % 255] ?? 0;
+}
+
+function polyScale(poly: readonly number[], factor: number): number[] {
+  return poly.map((value) => gfMul(value, factor));
+}
+
+function polyShift(poly: readonly number[], count: number): number[] {
+  return [...new Array<number>(count).fill(0), ...poly];
+}
+
+function polyAdd(a: readonly number[], b: readonly number[]): number[] {
+  const out = new Array<number>(Math.max(a.length, b.length)).fill(0);
+  for (let i = 0; i < out.length; i++) out[i] = (a[i] ?? 0) ^ (b[i] ?? 0);
+  while (out.length > 1 && out[out.length - 1] === 0) out.pop();
+  return out;
+}
+
+function polyEval(poly: readonly number[], value: number): number {
+  let out = 0;
+  for (let i = poly.length - 1; i >= 0; i--) out = gfMul(out, value) ^ (poly[i] ?? 0);
+  return out;
+}
+
+/** Corrects one interleaved QR block and returns false when it exceeds EC capacity. */
+function correctQrBlock(block: Uint8Array, dataLength: number, ecLength: number): boolean {
+  if (ecLength <= 0) return true;
+  const syndromes = new Array<number>(ecLength).fill(0);
+  let hasError = false;
+  for (let i = 0; i < ecLength; i++) {
+    const root = GF_EXP[i] ?? 0;
+    let syndrome = 0;
+    for (const byte of block) syndrome = gfMul(syndrome, root) ^ byte;
+    syndromes[i] = syndrome;
+    hasError ||= syndrome !== 0;
+  }
+  if (!hasError) return true;
+
+  // Berlekamp–Massey, with coefficients stored in ascending polynomial order.
+  let locator = [1];
+  let previous = [1];
+  let degree = 0;
+  let shift = 1;
+  let previousDiscrepancy = 1;
+  for (let n = 0; n < syndromes.length; n++) {
+    let discrepancy = syndromes[n] ?? 0;
+    for (let i = 1; i <= degree; i++) discrepancy ^= gfMul(locator[i] ?? 0, syndromes[n - i] ?? 0);
+    if (discrepancy === 0) {
+      shift++;
+      continue;
+    }
+    const saved = locator;
+    locator = polyAdd(locator, polyScale(polyShift(previous, shift), gfDiv(discrepancy, previousDiscrepancy)));
+    if (2 * degree <= n) {
+      degree = n + 1 - degree;
+      previous = saved;
+      previousDiscrepancy = discrepancy;
+      shift = 1;
+    } else {
+      shift++;
+    }
+  }
+  if (degree <= 0 || degree * 2 > ecLength || locator.length - 1 !== degree) return false;
+
+  const errorPositions: number[] = [];
+  for (let position = 0; position < block.length; position++) {
+    // A codeword at index p contributes alpha^(p*k) to syndrome k, so its
+    // locator root is alpha^-p.
+    if (polyEval(locator, gfPow(2, 255 - position)) === 0) errorPositions.push(position);
+  }
+  if (errorPositions.length !== degree) return false;
+
+  // Solve the first ν syndrome equations for the ν error magnitudes. This is
+  // equivalent to Forney's algorithm and is easier to audit for QR blocks.
+  const n = errorPositions.length;
+  const matrix: number[][] = Array.from({ length: n }, (_, row) => {
+    const values = errorPositions.map((position) => gfPow(2, position * row));
+    values.push(syndromes[row] ?? 0);
+    return values;
+  });
+  for (let column = 0; column < n; column++) {
+    let pivot = column;
+    while (pivot < n && matrix[pivot]?.[column] === 0) pivot++;
+    if (pivot >= n) return false;
+    const pivotRow = matrix[pivot];
+    const currentRow = matrix[column];
+    if (!pivotRow || !currentRow) return false;
+    if (pivot !== column) {
+      matrix[pivot] = currentRow;
+      matrix[column] = pivotRow;
+    }
+    const inverse = gfInv(matrix[column]?.[column] ?? 0);
+    const row = matrix[column];
+    if (!row) return false;
+    for (let j = column; j <= n; j++) row[j] = gfMul(row[j] ?? 0, inverse);
+    for (let i = 0; i < n; i++) {
+      if (i === column) continue;
+      const factor = matrix[i]?.[column] ?? 0;
+      if (!factor) continue;
+      const target = matrix[i];
+      if (!target) return false;
+      for (let j = column; j <= n; j++) target[j] = (target[j] ?? 0) ^ gfMul(factor, row[j] ?? 0);
+    }
+  }
+  for (let i = 0; i < n; i++) {
+    const position = errorPositions[i];
+    if (position === undefined) return false;
+    block[position] = (block[position] ?? 0) ^ (matrix[i]?.[n] ?? 0);
+  }
+
+  for (let i = 0; i < ecLength; i++) {
+    const root = GF_EXP[i] ?? 0;
+    let syndrome = 0;
+    for (const byte of block) syndrome = gfMul(syndrome, root) ^ byte;
+    if (syndrome !== 0) return false;
+  }
+  void dataLength;
+  return true;
+}
+
 /** Decodes a sampled boolean QR module matrix (dark = true) directly into UTF-8 text. */
 function decodeQrMatrix(modules: readonly (readonly boolean[])[]): string | null {
   const size = modules.length;
@@ -282,30 +439,40 @@ function decodeQrMatrix(modules: readonly (readonly boolean[])[]): string | null
   const ecPerBlock = ECC_CODEWORDS_PER_BLOCK[fmt.ecc][version];
   if (!numBlocks || !ecPerBlock || numBlocks < 1 || ecPerBlock < 1) return null;
 
-  const numShortBlocks = numBlocks - (totalCw % numBlocks);
+  const numLongBlocks = totalCw % numBlocks;
   const shortBlockTotalLen = Math.floor(totalCw / numBlocks);
   const shortDataLen = shortBlockTotalLen - ecPerBlock;
-  const maxDataLen = shortDataLen + (numShortBlocks < numBlocks ? 1 : 0);
+  const maxDataLen = shortDataLen + (numLongBlocks > 0 ? 1 : 0);
   const dataCapacity = totalCw - numBlocks * ecPerBlock;
   if (dataCapacity <= 0) return null;
 
-  const blocks: number[][] = Array.from({ length: numBlocks }, () => []);
+  const blockLengths = Array.from(
+    { length: numBlocks },
+    (_, b) => shortBlockTotalLen + (b >= numBlocks - numLongBlocks ? 1 : 0),
+  );
+  const blocks = blockLengths.map((length) => new Uint8Array(length));
   let srcIdx = 0;
   for (let i = 0; i < maxDataLen; i++) {
     for (let b = 0; b < numBlocks; b++) {
-      const blockLen = shortDataLen + (b < numShortBlocks ? 0 : 1);
+      const blockLen = (blockLengths[b] ?? 0) - ecPerBlock;
       const block = blocks[b];
-      if (block && i < blockLen && srcIdx < totalCw) {
-        block.push(rawCw[srcIdx++] ?? 0);
-      }
+      if (block && i < blockLen && srcIdx < totalCw) block[i] = rawCw[srcIdx++] ?? 0;
+    }
+  }
+  for (let i = 0; i < ecPerBlock; i++) {
+    for (let b = 0; b < numBlocks; b++) {
+      const block = blocks[b];
+      const blockLen = block?.length ?? 0;
+      const dataLength = blockLen - ecPerBlock;
+      if (block && dataLength + i < blockLen && srcIdx < totalCw) block[dataLength + i] = rawCw[srcIdx++] ?? 0;
     }
   }
   const dataBytes = new Uint8Array(dataCapacity);
   let outOffset = 0;
   for (const block of blocks) {
-    for (const byte of block) {
-      if (outOffset < dataCapacity) dataBytes[outOffset++] = byte;
-    }
+    const dataLength = block.length - ecPerBlock;
+    if (!correctQrBlock(block, dataLength, ecPerBlock)) return null;
+    for (let i = 0; i < dataLength && outOffset < dataCapacity; i++) dataBytes[outOffset++] = block[i] ?? 0;
   }
 
   const reader = new BitReader(dataBytes);
@@ -461,10 +628,9 @@ function crossCheckAxis(
   return { center, unit: total / 7 };
 }
 
-function binarizeImageData(rgba: Uint8ClampedArray, width: number, height: number): Uint8Array {
+function luminanceImageData(rgba: Uint8ClampedArray, width: number, height: number): Uint8Array {
   const count = width * height;
   const lum = new Uint8Array(count);
-  const hist = new Uint32Array(256);
   for (let i = 0; i < count; i++) {
     const off = i * 4;
     const r = rgba[off] ?? 0;
@@ -472,9 +638,46 @@ function binarizeImageData(rgba: Uint8ClampedArray, width: number, height: numbe
     const b = rgba[off + 2] ?? 0;
     const y = ((r * 77 + g * 150 + b * 29) >>> 8) & 0xff;
     lum[i] = y;
-    hist[y] = (hist[y] ?? 0) + 1;
   }
-  // Otsu global threshold
+  return lum;
+}
+
+function binarizeAdaptive(lum: Uint8Array, width: number, height: number): Uint8Array {
+  const count = width * height;
+  const stride = width + 1;
+  const integral = new Float64Array((width + 1) * (height + 1));
+  for (let y = 1; y <= height; y++) {
+    let rowSum = 0;
+    for (let x = 1; x <= width; x++) {
+      rowSum += lum[(y - 1) * width + (x - 1)] ?? 0;
+      integral[y * stride + x] = (integral[(y - 1) * stride + x] ?? 0) + rowSum;
+    }
+  }
+  const bin = new Uint8Array(count);
+  const radius = 8;
+  for (let y = 0; y < height; y++) {
+    const y0 = Math.max(0, y - radius);
+    const y1 = Math.min(height - 1, y + radius);
+    for (let x = 0; x < width; x++) {
+      const x0 = Math.max(0, x - radius);
+      const x1 = Math.min(width - 1, x + radius);
+      const area = (x1 - x0 + 1) * (y1 - y0 + 1);
+      const sum =
+        (integral[(y1 + 1) * stride + x1 + 1] ?? 0) -
+        (integral[y0 * stride + x1 + 1] ?? 0) -
+        (integral[(y1 + 1) * stride + x0] ?? 0) +
+        (integral[y0 * stride + x0] ?? 0);
+      const threshold = sum / area - 9;
+      bin[y * width + x] = (lum[y * width + x] ?? 0) <= threshold ? 1 : 0;
+    }
+  }
+  return bin;
+}
+
+function binarizeGlobal(lum: Uint8Array): Uint8Array {
+  const hist = new Uint32Array(256);
+  for (const y of lum) hist[y] = (hist[y] ?? 0) + 1;
+  const count = lum.length;
   let sumAll = 0;
   for (let t = 0; t < 256; t++) sumAll += t * (hist[t] ?? 0);
   let sumB = 0;
@@ -503,11 +706,15 @@ function binarizeImageData(rgba: Uint8ClampedArray, width: number, height: numbe
   return bin;
 }
 
-/** Pure-JS QR decoder over RGBA pixel data. Never throws; returns null if no QR code is detected. */
-export function decodeQrFromImageData(rgba: Uint8ClampedArray, width: number, height: number): string | null {
+function invertBinarized(bin: Uint8Array): Uint8Array {
+  const inverted = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) inverted[i] = bin[i] === 0 ? 1 : 0;
+  return inverted;
+}
+
+function decodeQrFromBinarized(bin: Uint8Array, width: number, height: number): string | null {
   try {
-    if (width < 21 || height < 21 || rgba.length < width * height * 4) return null;
-    const bin = binarizeImageData(rgba, width, height);
+    if (width < 21 || height < 21 || bin.length < width * height) return null;
     const centers: FinderCenter[] = [];
     const rowStep = height > 480 ? 2 : 1;
 
@@ -639,23 +846,156 @@ export function decodeQrFromImageData(rgba: Uint8ClampedArray, width: number, he
   }
 }
 
+/** Pure-JS QR decoder over RGBA pixel data. Never throws; returns null if no QR code is detected. */
+export function decodeQrFromImageData(rgba: Uint8ClampedArray, width: number, height: number): string | null {
+  try {
+    if (width < 21 || height < 21 || rgba.length < width * height * 4) return null;
+    const lum = luminanceImageData(rgba, width, height);
+    // Adaptive local thresholds handle monitor glare and camera vignette. The
+    // global and inverted passes keep clean screenshots and dark-mode displays
+    // compatible with the synchronous API used by existing callers.
+    const passes = [binarizeAdaptive(lum, width, height), binarizeGlobal(lum)];
+    for (const bin of passes) {
+      const decoded =
+        decodeQrFromBinarized(bin, width, height) ?? decodeQrFromBinarized(invertBinarized(bin), width, height);
+      if (decoded) return decoded;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+let qrScratchCanvas: HTMLCanvasElement | null = null;
+
+interface RenderSourceOptions {
+  maxDim?: number;
+  minDim?: number;
+  sx?: number;
+  sy?: number;
+  sw?: number;
+  sh?: number;
+}
+
 async function renderSourceToImageData(
   source: CanvasImageSource,
   width: number,
   height: number,
+  options: RenderSourceOptions = {},
 ): Promise<ImageData | null> {
   if (typeof document === "undefined" || width <= 0 || height <= 0) return null;
-  const maxDim = 1280;
-  const scale = Math.min(1, maxDim / Math.max(width, height));
-  const w = Math.max(1, Math.round(width * scale));
-  const h = Math.max(1, Math.round(height * scale));
-  const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  const sx = options.sx ?? 0;
+  const sy = options.sy ?? 0;
+  const sw = options.sw ?? width;
+  const sh = options.sh ?? height;
+  const maxDim = options.maxDim ?? 1280;
+  const scale = Math.min(maxDim / Math.max(sw, sh), Math.max(1, (options.minDim ?? 0) / Math.max(sw, sh)));
+  const w = Math.max(1, Math.round(sw * scale));
+  const h = Math.max(1, Math.round(sh * scale));
+  qrScratchCanvas ??= document.createElement("canvas");
+  qrScratchCanvas.width = w;
+  qrScratchCanvas.height = h;
+  const ctx = qrScratchCanvas.getContext("2d", { willReadFrequently: true });
   if (!ctx) return null;
-  ctx.drawImage(source, 0, 0, w, h);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(source, sx, sy, sw, sh, 0, 0, w, h);
   return ctx.getImageData(0, 0, w, h);
+}
+
+async function decodeWithJsQr(data: Uint8ClampedArray, width: number, height: number): Promise<string | null> {
+  try {
+    type JsQr = (
+      pixels: Uint8ClampedArray,
+      imageWidth: number,
+      imageHeight: number,
+      options?: { inversionAttempts?: "attemptBoth" },
+    ) => {
+      data: string;
+    } | null;
+    const module = await import("jsqr");
+    const jsQR = (module as unknown as { default?: JsQr }).default ?? (module as unknown as JsQr);
+    const result = jsQR(data, width, height, { inversionAttempts: "attemptBoth" });
+    return result?.data?.trim() || null;
+  } catch {
+    // A failed lazy import should never disable the synchronous fallback.
+    return null;
+  }
+}
+
+function boostQrContrast(imageData: ImageData): Uint8ClampedArray {
+  const boosted = new Uint8ClampedArray(imageData.data.length);
+  for (let i = 0; i < imageData.data.length; i += 4) {
+    for (let channel = 0; channel < 3; channel++) {
+      const value = imageData.data[i + channel] ?? 0;
+      boosted[i + channel] = Math.max(0, Math.min(255, Math.round((value - 128) * 2.5 + 128)));
+    }
+    boosted[i + 3] = imageData.data[i + 3] ?? 255;
+  }
+  return boosted;
+}
+
+async function decodeImageDataAsync(imageData: ImageData): Promise<string | null> {
+  const direct = await decodeWithJsQr(imageData.data, imageData.width, imageData.height);
+  if (direct) return direct;
+  const boosted = boostQrContrast(imageData);
+  return (
+    (await decodeWithJsQr(boosted, imageData.width, imageData.height)) ??
+    decodeQrFromImageData(imageData.data, imageData.width, imageData.height) ??
+    decodeQrFromImageData(boosted, imageData.width, imageData.height)
+  );
+}
+
+async function decodeCenteredCropPasses(
+  source: CanvasImageSource,
+  width: number,
+  height: number,
+  options: { ratios?: readonly number[]; yCenters?: readonly number[] } = {},
+): Promise<string | null> {
+  const minimum = Math.min(width, height);
+  const ratios = options.ratios ?? [0.28, 0.48, 0.72];
+  const yCenters = options.yCenters ?? (height > width * 1.35 ? [0.715, 0.5] : [0.58, 0.5]);
+  for (const ratio of ratios) {
+    const side = minimum * ratio;
+    for (const yCenter of yCenters) {
+      const sx = (width - side) / 2;
+      const sy = Math.max(0, Math.min(height - side, height * yCenter - side / 2));
+      const crop = await renderSourceToImageData(source, width, height, {
+        maxDim: 1600,
+        minDim: 1024,
+        sx,
+        sy,
+        sw: side,
+        sh: side,
+      });
+      if (!crop) continue;
+      const decoded = await decodeImageDataAsync(crop);
+      if (decoded) return decoded;
+    }
+  }
+  return null;
+}
+
+/** Requests an HD rear-camera stream and retries with the baseline constraint on older WebKit. */
+export async function requestQrCameraStream(): Promise<MediaStream> {
+  if (typeof navigator === "undefined" || typeof navigator.mediaDevices?.getUserMedia !== "function") {
+    throw new DOMException("Camera is unavailable", "NotSupportedError");
+  }
+  const hdConstraints: MediaStreamConstraints = {
+    video: {
+      facingMode: { ideal: "environment" },
+      width: { ideal: 1920, min: 1280 },
+      height: { ideal: 1080, min: 720 },
+    },
+    audio: false,
+  };
+  try {
+    return await navigator.mediaDevices.getUserMedia(hdConstraints);
+  } catch (error) {
+    const name = typeof error === "object" && error !== null && "name" in error ? String(error.name) : "";
+    if (name !== "OverconstrainedError" && name !== "TypeError") throw error;
+    return navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
+  }
 }
 
 /** Decodes a QR code from a live `<video>` element: tries native BarcodeDetector first, then pure-JS canvas fallback. */
@@ -673,9 +1013,28 @@ export async function decodeQrFromVideoFrame(video: HTMLVideoElement): Promise<s
     }
   }
   try {
-    const imgData = await renderSourceToImageData(video, video.videoWidth, video.videoHeight);
-    if (!imgData) return null;
-    return decodeQrFromImageData(imgData.data, imgData.width, imgData.height);
+    // The reticle covers a centered square. Decode that at native resolution
+    // first, then fall back to the full frame for codes outside the reticle.
+    const side = Math.min(video.videoWidth, video.videoHeight) * 0.78;
+    const roi = await renderSourceToImageData(video, video.videoWidth, video.videoHeight, {
+      maxDim: 1280,
+      sx: (video.videoWidth - side) / 2,
+      sy: (video.videoHeight - side) / 2,
+      sw: side,
+      sh: side,
+    });
+    if (roi) {
+      const decoded = await decodeImageDataAsync(roi);
+      if (decoded) return decoded;
+    }
+    const tight = await decodeCenteredCropPasses(video, video.videoWidth, video.videoHeight, {
+      ratios: [0.48],
+      yCenters: [0.58, 0.5],
+    });
+    if (tight) return tight;
+    const full = await renderSourceToImageData(video, video.videoWidth, video.videoHeight, { maxDim: 1280 });
+    if (!full) return null;
+    return decodeImageDataAsync(full);
   } catch {
     return null;
   }
@@ -711,10 +1070,22 @@ export async function decodeQrFromFile(file: File | Blob): Promise<QrDecodeResul
             // Fall through to pure-JS canvas decode.
           }
         }
-        const imgData = await renderSourceToImageData(bitmap, bitmap.width, bitmap.height);
+        const imgData = await renderSourceToImageData(bitmap, bitmap.width, bitmap.height, { maxDim: 1600 });
         if (imgData) {
-          const decoded = decodeQrFromImageData(imgData.data, imgData.width, imgData.height);
+          const decoded = await decodeImageDataAsync(imgData);
           if (decoded) return { ok: true, value: decoded, engine: "js" };
+          const centered = await decodeCenteredCropPasses(bitmap, bitmap.width, bitmap.height);
+          if (centered) return { ok: true, value: centered, engine: "js" };
+          const side = Math.min(bitmap.width, bitmap.height) * 0.88;
+          const crop = await renderSourceToImageData(bitmap, bitmap.width, bitmap.height, {
+            maxDim: 1600,
+            sx: (bitmap.width - side) / 2,
+            sy: (bitmap.height - side) / 2,
+            sw: side,
+            sh: side,
+          });
+          const cropDecoded = crop ? await decodeImageDataAsync(crop) : null;
+          if (cropDecoded) return { ok: true, value: cropDecoded, engine: "js" };
           return { ok: false, reason: "not_found" };
         }
       } finally {
@@ -747,10 +1118,24 @@ export async function decodeQrFromFile(file: File | Blob): Promise<QrDecodeResul
         // Fall through to pure-JS canvas decode.
       }
     }
-    const imgData = await renderSourceToImageData(img, img.naturalWidth || img.width, img.naturalHeight || img.height);
+    const imageWidth = img.naturalWidth || img.width;
+    const imageHeight = img.naturalHeight || img.height;
+    const imgData = await renderSourceToImageData(img, imageWidth, imageHeight, { maxDim: 1600 });
     if (!imgData) return { ok: false, reason: "unsupported" };
-    const decoded = decodeQrFromImageData(imgData.data, imgData.width, imgData.height);
-    return decoded ? { ok: true, value: decoded, engine: "js" } : { ok: false, reason: "not_found" };
+    const decoded = await decodeImageDataAsync(imgData);
+    if (decoded) return { ok: true, value: decoded, engine: "js" };
+    const centered = await decodeCenteredCropPasses(img, imageWidth, imageHeight);
+    if (centered) return { ok: true, value: centered, engine: "js" };
+    const side = Math.min(imageWidth, imageHeight) * 0.88;
+    const crop = await renderSourceToImageData(img, imageWidth, imageHeight, {
+      maxDim: 1600,
+      sx: (imageWidth - side) / 2,
+      sy: (imageHeight - side) / 2,
+      sw: side,
+      sh: side,
+    });
+    const cropDecoded = crop ? await decodeImageDataAsync(crop) : null;
+    return cropDecoded ? { ok: true, value: cropDecoded, engine: "js" } : { ok: false, reason: "not_found" };
   } catch {
     return { ok: false, reason: "decode_failed" };
   } finally {

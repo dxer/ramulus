@@ -7492,6 +7492,8 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "host.pair.cameraResume": "Продолжить просмотр",
   "host.pair.cameraScanTitle": "Сканировать QR-код Host",
   "host.pair.cameraScanHint": "Наведите камеру на QR-код приглашения на компьютере.",
+  "host.pair.cameraSlowHint":
+    "Не удаётся распознать? Поднесите камеру ближе, уменьшите блики или выберите фото QR-кода.",
   "host.pair.browserLinkNotice":
     "Это похоже на ссылку сопряжения для браузера (/pair#…), которая подходит только для Web/H5 того же источника. Чтобы подключить удалённый Host, создайте приглашение устройства в «Настройки › Сопряжение устройств» на том Host.",
   "host.pair.openInBrowser": "Открыть ссылку в браузере",

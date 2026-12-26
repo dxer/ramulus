@@ -7465,6 +7465,7 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "host.pair.cameraResume": "미리보기 재개",
   "host.pair.cameraScanTitle": "Host QR 코드 스캔",
   "host.pair.cameraScanHint": "컴퓨터 화면에 표시된 초대 QR 코드에 카메라를 비추세요.",
+  "host.pair.cameraSlowHint": "아직 인식되지 않나요? 가까이 이동하거나 반사를 줄이거나 QR 사진을 선택하세요.",
   "host.pair.browserLinkNotice":
     "브라우저 페어링 링크(/pair#…)로 보입니다. 이 링크는 동일 출처 Web/H5 전용입니다. 원격 Host를 페어링하려면 해당 Host의 설정 › 기기 페어링에서 기기 초대를 생성하세요.",
   "host.pair.openInBrowser": "브라우저에서 링크 열기",

@@ -7720,6 +7720,7 @@ export const es: Record<keyof typeof zhCN, string> = {
   "host.pair.cameraResume": "Reanudar vista previa",
   "host.pair.cameraScanTitle": "Escanear código QR del Host",
   "host.pair.cameraScanHint": "Apunta la cámara al código QR de invitación en tu equipo.",
+  "host.pair.cameraSlowHint": "¿Aún no aparece? Acerca el teléfono, reduce los reflejos o elige una foto del QR.",
   "host.pair.browserLinkNotice":
     "Esto parece un enlace de emparejamiento para navegador (/pair#…), que solo sirve para Web/H5 del mismo origen. Para emparejar un Host remoto, crea una invitación de dispositivo en Ajustes › Emparejamiento de dispositivos en ese Host.",
   "host.pair.openInBrowser": "Abrir enlace en el navegador",

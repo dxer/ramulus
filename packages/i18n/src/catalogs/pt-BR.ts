@@ -7664,6 +7664,7 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "host.pair.cameraResume": "Retomar prévia",
   "host.pair.cameraScanTitle": "Escanear QR code do Host",
   "host.pair.cameraScanHint": "Aponte a câmera para o QR code de convite no seu computador.",
+  "host.pair.cameraSlowHint": "Ainda procurando? Aproxime-se, reduza o reflexo ou escolha uma foto do QR.",
   "host.pair.browserLinkNotice":
     "Este parece ser um link de pareamento para navegador (/pair#…), que funciona apenas em Web/H5 de mesma origem. Para parear um Host remoto, crie um convite de dispositivo em Configurações › Pareamento de dispositivos nesse Host.",
   "host.pair.openInBrowser": "Abrir link no navegador",
