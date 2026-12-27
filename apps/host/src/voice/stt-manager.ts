@@ -186,6 +186,53 @@ function extractWavDataChunk(bytes: Buffer): Buffer | null {
   return null;
 }
 
+// FFmpeg may insert metadata between the PCM format and data chunks.
+function* qwenWavSegments(path: string, workDir: string) {
+  const limit = 25 * 32_000;
+  if (statSync(path).size <= limit + 44) {
+    yield path;
+    return;
+  }
+  const wav = readFileSync(path);
+  const pcm = extractWavDataChunk(wav);
+  if (
+    !pcm ||
+    pcm.length <= limit ||
+    pcm.length % 2 ||
+    wav.toString("ascii", 12, 16) !== "fmt " ||
+    wav.readUInt16LE(20) !== 1 ||
+    wav.readUInt16LE(22) !== 1 ||
+    wav.readUInt32LE(24) !== 16_000 ||
+    wav.readUInt16LE(34) !== 16
+  ) {
+    yield path;
+    return;
+  }
+
+  // Minimize RMS over 100 ms windows in the last two seconds. Prefer the latest tie.
+  const window = 3200;
+  const segment = join(workDir, "segment.wav");
+  let start = 0;
+  while (start < pcm.length) {
+    const end = Math.min(start + limit, pcm.length);
+    let cut = end;
+    if (end < pcm.length) {
+      let lowest = Infinity;
+      for (let offset = end - window; offset >= end - 64_000; offset -= window) {
+        let energy = 0;
+        for (let i = offset; i < offset + window; i += 2) energy += pcm.readInt16LE(i) ** 2;
+        if (energy < lowest) {
+          lowest = energy;
+          cut = offset + window / 2;
+        }
+      }
+    }
+    writeFileSync(segment, wrapPcm16kMonoWav(pcm.subarray(start, cut)), { mode: 0o600 });
+    yield segment;
+    start = cut;
+  }
+}
+
 export function wrapPcm16kMonoWav(pcm: Buffer): Buffer {
   const header = Buffer.alloc(44);
   header.write("RIFF", 0, "ascii");
@@ -1376,30 +1423,40 @@ export class LocalVoiceManager {
       const wavPath = await this.#ensureWavInput(input, workDir, true);
       const { args, config: recognizer } = this.#recognizer(activeSpec, language, config.terms);
       const worker = this.#workerOptions(sherpaBin);
-      const json = worker
-        ? await this.#recognitionWorker(activeSpec).run(
-            { ...worker, config: recognizer },
-            { wav: wavPath },
-            input.signal,
-          )
-        : null;
-      input.signal?.throwIfAborted();
-      const executable = activeSpec.modelKind === "x_asr" ? this.#sherpa.resolveOnlineAsrBinary()?.path : sherpaBin;
-      if (json === null && !executable)
-        throw new VoiceError(503, "stt_binary_unavailable", "Missing Sherpa online recognizer");
-      const { stdout, stderr } =
-        json !== null
-          ? { stdout: json, stderr: "" }
-          : await this.#execFileFn(executable ?? sherpaBin, [...args, "--debug=false", wavPath], {
-              env: this.#sherpa.buildExecEnv(executable ?? sherpaBin),
-              timeout: DEFAULT_TRANSCRIBE_TIMEOUT_MS,
-              maxBuffer: 4 * 1024 * 1024,
-              signal: input.signal,
-            });
-      const parsed = parseSherpaAsrOutput(stdout, stderr, input.onTokenTiming);
+      let text = "";
+      let detectedLanguage: string | null = null;
+      const segments = activeSpec.modelKind === "qwen_asr" ? qwenWavSegments(wavPath, workDir) : [wavPath];
+      for (const segment of segments) {
+        input.signal?.throwIfAborted();
+        const json = worker
+          ? await this.#recognitionWorker(activeSpec).run(
+              { ...worker, config: recognizer },
+              { wav: segment },
+              input.signal,
+            )
+          : null;
+        input.signal?.throwIfAborted();
+        const executable = activeSpec.modelKind === "x_asr" ? this.#sherpa.resolveOnlineAsrBinary()?.path : sherpaBin;
+        if (json === null && !executable)
+          throw new VoiceError(503, "stt_binary_unavailable", "Missing Sherpa online recognizer");
+        const { stdout, stderr } =
+          json !== null
+            ? { stdout: json, stderr: "" }
+            : await this.#execFileFn(executable ?? sherpaBin, [...args, "--debug=false", segment], {
+                env: this.#sherpa.buildExecEnv(executable ?? sherpaBin),
+                timeout: DEFAULT_TRANSCRIBE_TIMEOUT_MS,
+                maxBuffer: 4 * 1024 * 1024,
+                signal: input.signal,
+              });
+        const parsed = parseSherpaAsrOutput(stdout, stderr, input.onTokenTiming);
+        detectedLanguage ??= parsed.language;
+        if (!parsed.text) continue;
+        if (/[\p{Script=Latin}\d.!?]$/u.test(text) && /^[\p{Script=Latin}\d]/u.test(parsed.text)) text += " ";
+        text += parsed.text;
+      }
       return {
-        text: this.#normalizeDictation(parsed.text, config.terms),
-        language: parsed.language ?? (language === "auto" ? null : language),
+        text: this.#normalizeDictation(text, config.terms),
+        language: detectedLanguage ?? (language === "auto" ? null : language),
         durationMs: Math.max(0, this.#now() - startedAt),
         engine: "sherpa_onnx",
         modelId: activeSpec.id,

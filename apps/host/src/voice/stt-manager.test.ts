@@ -338,7 +338,7 @@ describe("LocalVoiceManager remote-safe downloads & transcription", () => {
     await manager.close();
   });
 
-  it("passes exactly one adaptive thread count to the Qwen3-ASR CLI fallback", async () => {
+  it("uses adaptive threads and splits long Qwen3-ASR CLI input at quiet boundaries", async () => {
     const modelsDir = makeModelsDir();
     const model = LOCAL_STT_MODELS.find((m) => m.id === "qwen3-asr-0.6b")!;
     const modelDir = join(modelsDir, model.dirName!);
@@ -366,6 +366,20 @@ describe("LocalVoiceManager remote-safe downloads & transcription", () => {
       expect(args.filter((arg) => arg.startsWith("--num-threads="))).toEqual([
         `--num-threads=${resolveSherpaAsrThreads("qwen_asr")}`,
       ]);
+      const pcm = Buffer.alloc(51 * 32000, 1);
+      pcm.fill(0, 24 * 32000, 24.2 * 32000);
+      const chunks: Buffer[] = [];
+      execFileFn.mockImplementation(async (_, flags) => {
+        const wav = readFileSync(flags.at(-1)!);
+        chunks.push(wav.subarray(44));
+        return { stdout: JSON.stringify({ text: ["hello", "world", ""][chunks.length - 1] }), stderr: "" };
+      });
+      const long = await manager.transcribeAudio({ bytes: wrapPcm16kMonoWav(pcm), mime: "audio/wav" });
+      expect(long.text).toBe("hello world");
+      expect(chunks[0]!.length).toBeGreaterThan(24 * 32000);
+      expect(chunks[0]!.length).toBeLessThan(24.2 * 32000);
+      expect(chunks.every((chunk) => chunk.length <= 25 * 32000)).toBe(true);
+      expect(Buffer.concat(chunks).equals(pcm)).toBe(true);
     } finally {
       await manager.close();
     }
