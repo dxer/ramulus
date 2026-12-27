@@ -22,7 +22,14 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { StrictMode, useMemo, useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFixtureClient } from "../fixtures/index.ts";
-import { HostProvider, useConversation, useConversationItem, useStreamingItem } from "../host.tsx";
+import {
+  HostProvider,
+  useConversation,
+  useConversationItem,
+  useHostTree,
+  useStreamingItem,
+  useVisibleHostTree,
+} from "../host.tsx";
 import { I18nProvider } from "../i18n.tsx";
 import { Markdown } from "../markdown.tsx";
 import { webPlatform } from "../platform.ts";
@@ -57,6 +64,59 @@ import {
   useThreadArrivals,
   useThreadScroll,
 } from "./use-thread-scroll.ts";
+
+it("detaches closed picker lists and hidden views and reads current data on the next render", async () => {
+  const client = createFixtureClient({ script: false });
+  const store = createHostStore(client);
+  let state = store.getState();
+  store.getState = () => state;
+  const listeners = new Set<() => void>();
+  store.subscribeTree = (listener) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  };
+  const select = vi.fn((s: HostState) => s.workspaces.length);
+  function Picker({ open }: { open: boolean }) {
+    const count = useHostTree(open ? select : null);
+    const agents = useVisibleHostTree((s) => s.agents.length);
+    return (
+      <span>
+        {count ?? "closed"}/{agents}
+      </span>
+    );
+  }
+  const view = (open: boolean, hidden = false) => (
+    <HostProvider store={store}>
+      <TabVisibilityContext.Provider value={hidden}>
+        <Picker open={open && !hidden} />
+      </TabVisibilityContext.Provider>
+    </HostProvider>
+  );
+  const ui = render(view(false));
+  try {
+    expect(listeners.size).toBe(1);
+    expect(select).not.toHaveBeenCalled();
+    ui.rerender(view(true));
+    expect(listeners.size).toBe(2);
+    ui.rerender(view(true, true));
+    expect(listeners.size).toBe(0);
+    const snapshot = await client.snapshot();
+    state = { ...state, agents: snapshot.agents, workspaces: snapshot.workspaces };
+    ui.rerender(view(true));
+    expect(ui.container.textContent).toBe(`${snapshot.workspaces.length}/${snapshot.agents.length}`);
+    ui.rerender(view(false));
+    expect(listeners.size).toBe(1);
+    select.mockClear();
+    act(() => {
+      for (const notify of listeners) notify();
+    });
+    expect(select).not.toHaveBeenCalled();
+  } finally {
+    ui.unmount();
+    store.dispose?.();
+    client.dispose();
+  }
+});
 
 it("suspends layout and row subscriptions in a kept-alive tab and reads the current delta on reveal", () => {
   const client = createFixtureClient({ script: false });
@@ -179,6 +239,8 @@ it("keeps each parallel tool on its latest output without rendering on sibling d
   const renders = [0, 0];
   function Row({ item }: { item: typeof first }) {
     const live = useStreamingItem(item, true);
+    const selected = useConversationItem(item.agentId, item.id);
+    expect(selected === live).toBe(true);
     renders[item.order] = (renders[item.order] ?? 0) + 1;
     return <span data-testid={item.id}>{live.output}</span>;
   }

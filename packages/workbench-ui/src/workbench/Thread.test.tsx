@@ -350,6 +350,35 @@ describe("streaming markdown and morphing", () => {
     expect(host.textContent?.trim()).toBe("Results are available");
   });
 
+  it("batches settled paragraph prefixes without delaying glyphs or growing the live DOM indefinitely", () => {
+    vi.useFakeTimers();
+    const host = document.createElement("div");
+    let html = "<p>Start</p>\n";
+    host.innerHTML = html;
+    const base = host.firstElementChild!.firstChild! as Text;
+    const append = vi.spyOn(base, "appendData");
+    const selection = vi.spyOn(window, "getSelection");
+    try {
+      for (let i = 1; i <= 100; i++) {
+        vi.advanceTimersByTime(50);
+        const next = html.replace("</p>", "字</p>");
+        expect(appendParagraphText(host, html, next, true)).toBe(true);
+        expect(host.textContent?.trim()).toBe(`Start${"字".repeat(i)}`);
+        const ink = host.querySelectorAll(".stream-ink");
+        expect(ink.length).toBeLessThan(16);
+        fireEvent.animationEnd(ink[ink.length - 1]!);
+        html = next;
+      }
+      expect(append.mock.calls.length).toBeGreaterThan(0);
+      expect(append.mock.calls.length).toBeLessThan(15);
+      expect(selection.mock.calls.length).toBeLessThan(15);
+    } finally {
+      selection.mockRestore();
+      append.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it("shares a fresh fade without delaying text, extending its lifetime or replacing selected text", () => {
     vi.useFakeTimers();
     const host = document.createElement("div");
