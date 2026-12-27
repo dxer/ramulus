@@ -39,6 +39,7 @@ import {
   type Snapshot,
   type StreamDelta,
   type TerminalInfo,
+  type Turn,
   type Workspace,
 } from "@ramulus/core";
 import { CommandError } from "../command-error.ts";
@@ -150,6 +151,8 @@ export function visibleReports(reports: AgentReport[], agentVisible: (id: string
 export function agentWithoutAccounts(agent: Agent): Agent {
   const {
     authBindingOverride: _override,
+    accountHistory: _history,
+    accountTransfer: _transfer,
     poolLease: _lease,
     pendingExecutorSwitch,
     nativeSessions,
@@ -162,6 +165,11 @@ export function agentWithoutAccounts(agent: Agent): Agent {
   } else if (pendingExecutorSwitch === null) result.pendingExecutorSwitch = null;
   if (nativeSessions) result.nativeSessions = nativeSessions.map(({ authTargetKey: _key, ...s }) => s);
   return result;
+}
+
+export function turnWithoutAccounts(turn: Turn): Turn {
+  const { accountAttempts: _attempts, poolRecovery: _recovery, ...publicTurn } = turn;
+  return publicTurn;
 }
 
 /** Preserve discovery and readiness without publishing the native account roster or launch environment. */
@@ -181,6 +189,7 @@ export function executorForAgent(info: ExecutorInfo): ExecutorInfo {
             manualCommand: null,
             methods: [],
             canSwitchAccount: false,
+            canPinAccount: false,
             canLogout: false,
           },
         }
@@ -2264,6 +2273,8 @@ export class AgentAccessService {
       case "agent.followUp.continue":
       case "agent.followUp.pause":
       case "agent.followUp.steer": {
+        if (cmd.type === "agent.configure" && cmd.authBindingOverride !== undefined)
+          return deny("human_only", "Changing the account requires a human operator");
         if (!isMainWritable) {
           return deny("agent_scope_forbidden", "Controlling agents requires a writable Companion Main turn");
         }
