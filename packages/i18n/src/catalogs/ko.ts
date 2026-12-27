@@ -4747,6 +4747,11 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "computer.dest.title": "컴퓨터",
   "computer.dest.subtitle": "페어링된 원격 컴퓨터나 로컬 화면에 연결해 방해 없이 몰입형으로 제어하세요.",
   "computer.dest.pairDevice": "컴퓨터 페어링",
+  "computer.dest.hostsOnline": "온라인 호스트",
+  "computer.dest.noDisplay":
+    "사용할 수 있는 데스크톱 세션이 없습니다. 로컬 데스크톱에서 호스트를 시작하거나 가상 데스크톱을 설정하세요.",
+  "computer.dest.autostartDisabled":
+    "자동 시작이 꺼져 있습니다. 호스트에서 Computer를 시작하거나 자동 시작을 다시 켜세요.",
   "computer.dest.devices": "기기",
   "computer.dest.liveSessions": "활성 데스크톱",
   "computer.dest.myDevices": "내 컴퓨터",
@@ -4791,6 +4796,7 @@ export const ko: Record<keyof typeof zhCN, string> = {
     "이 Host에 Ramulus Computer 런타임이 설치되어 있지 않거나 지원되지 않습니다.",
   "computer.dest.startService": "서비스 시작",
   "computer.dest.startingService": "시작 중…",
+  "computer.dest.serviceStartingBody": "데스크톱 서비스를 시작하고 있습니다. 연결되면 자동으로 새로 고침됩니다.",
   "computer.dest.recheckService": "다시 확인",
   "computer.dest.handoffBadge": "인계 대기",
   "computer.scale.title": "화면 배율",
@@ -4927,6 +4933,10 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "computer.wizard.fgOnly": "포그라운드 전용",
   "computer.wizard.currentSpace": "현재 스페이스",
   "computer.wizard.shareLive": "공유",
+  "computer.wizard.liveGuideInViewer":
+    "실시간 모드는 이 화면을 모델과 공유하고 표준 모드는 질문할 때마다 스크린샷을 보냅니다. 안내 표시는 Ramulus 실시간 화면에만 나타납니다.",
+  "computer.wizard.liveGuideWithoutAnnotations":
+    "실시간 모드는 이 화면을 모델과 공유하고 표준 모드는 질문할 때마다 스크린샷을 보냅니다. 이 환경에서는 화면에 표시할 수 없어 에이전트가 말로 안내합니다.",
   "computer.wizard.liveGuideHint":
     "Live는 모델과 화면을 공유합니다. 작업 중 Codex 또는 Pi가 화면 변경 사항과 작업 결과를 받습니다. 직접 조작하세요.",
   "computer.wizard.liveActHint":

@@ -762,6 +762,90 @@ describe("Dedicated Computer Destination and touch viewer", () => {
     store.stop();
   });
 
+  it("automatically rechecks a pending Linux driver without another launch", async () => {
+    setViewport(1024, 640);
+    const client = createFixtureClient({ latencyMs: 0, script: false });
+    const ready = { ...(await client.computer.status()), platform: "linux", arch: "aarch64" };
+    const reconnect = vi.fn(async () => ready);
+    const targets = vi.spyOn(client.computer, "listTargets");
+    const read = vi
+      .spyOn(client.computer, "status")
+      .mockResolvedValueOnce({
+        ...ready,
+        arch: "arm64",
+        status: "unavailable",
+        starting: true,
+        ready: false,
+        connected: false,
+      })
+      .mockResolvedValue(ready);
+    const store = createHostStore({ ...client, computer: { ...client.computer, reconnect } });
+    await store.start();
+    const view = render(<Workbench store={store} platform={webPlatform()} storageKey={null} />);
+    try {
+      chooseDestinationMenuItem(/^电脑/);
+      await waitFor(
+        () => expect(view.container.querySelector(".comp-deck-note")?.textContent).toMatch(/自动刷新|automatically/i),
+        DEVICE_READY,
+      );
+      expect(screen.queryByRole("button", { name: /启动服务|Start service/i })).toBeNull();
+      expect(view.container.querySelector(".comp-deck-meta-item")?.textContent).toBe("Linux · arm64");
+      expect(targets).not.toHaveBeenCalled();
+      await waitFor(() => expect(view.container.querySelector(".comp-deck-note")).toBeNull(), DEVICE_READY);
+      expect(view.container.querySelector(".comp-deck-meta-item")?.textContent).toBe("Linux · arm64");
+      expect(targets).toHaveBeenCalledTimes(1);
+      expect(reconnect).not.toHaveBeenCalled();
+      expect(read).toHaveBeenCalledTimes(2);
+    } finally {
+      view.unmount();
+      store.stop();
+      client.dispose();
+    }
+  });
+
+  it.each(["disabled", "no-display"] as const)(
+    "explains %s on an online Host and rechecks without starting it",
+    async (startupBlocker) => {
+      setViewport(1024, 640);
+      const client = createFixtureClient({ latencyMs: 0, script: false });
+      const ready = await client.computer.status();
+      const reconnect = vi.fn(async () => ready);
+      const targets = vi.spyOn(client.computer, "listTargets");
+      vi.spyOn(client.computer, "status")
+        .mockResolvedValueOnce({
+          ...ready,
+          platform: "linux",
+          status: "unavailable",
+          startupBlocker,
+          ready: false,
+          connected: false,
+        })
+        .mockResolvedValue(ready);
+      const store = createHostStore({ ...client, computer: { ...client.computer, reconnect } });
+      await store.start();
+      const view = render(<Workbench store={store} platform={webPlatform()} storageKey={null} />);
+      try {
+        chooseDestinationMenuItem(/^电脑/);
+        const recheck = await screen.findByRole("button", { name: /重新检测|Recheck/i }, DEVICE_READY);
+        expect(view.container.querySelector(".comp-deck-stat")?.textContent).toMatch(/1\/1.*(主机在线|Hosts online)/i);
+        expect(view.container.querySelector(".comp-deck-note")?.textContent).toMatch(
+          startupBlocker === "disabled" ? /已关闭自动启动|automatic startup is off/i : /桌面会话|desktop session/i,
+        );
+        expect(view.container.querySelector("button.comp-deck-preview")).toBeNull();
+        expect(screen.queryByRole("button", { name: /启动服务|Start service/i })).toBeNull();
+        expect(targets).not.toHaveBeenCalled();
+        fireEvent.click(recheck);
+        await waitFor(() => expect(view.container.querySelector(".comp-deck-note")).toBeNull(), DEVICE_READY);
+        expect(targets).toHaveBeenCalled();
+        expect(reconnect).not.toHaveBeenCalled();
+      } finally {
+        view.unmount();
+        store.stop();
+        client.dispose();
+      }
+    },
+  );
+
   it("shows honest service-offline recovery CTA on Device Deck, skips listTargets while offline, and recovers via Start service", async () => {
     setViewport(1440, 900);
     let ready = false;

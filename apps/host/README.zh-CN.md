@@ -437,6 +437,14 @@ Host 在组合根中注册带版本的 Agent 与 Computer 扩展。在 macOS、W
 
 Computer 会话绑定已有目标。Host 不会在打开会话时创建屏幕或移动窗口，也不会把失效的目标恢复到其他显示器。参见[目标选择与升级](../../docs/zh-CN/architecture/computer-control.md#目标选择与升级)。
 
+Linux 上的 Computer 不可用且 Host 自动启动已关闭时，状态可通过 `startupBlocker` 说明原因。已连接的驱动优先。重新连接时仍遵循启动设置。Linux 驱动刚启动且进程存活、仍在等待套接字就绪时，Host 最多会在 45 秒内返回 `starting: true`。只有 IPC 握手成功后才会开放输入。
+
+Browser 查询状态时刷新可执行文件检测，不会启动浏览器。无头浏览器启动失败后，Host 将该后端标为不可用，直至重试成功或可执行文件路径改变。此时仍可使用已连接的桌面桥接。
+
+Linux 独立包也可通过 Firefox WebDriver BiDi 提供带鉴权的 `desktop_bridge`。启动器会先在隔离的浏览器中完成检查，再发布服务端点。每个活跃的 Ramulus 浏览器配置使用独立的 Firefox 进程，关闭最后一个会话后会释放该进程。检测规则和关闭方式见 [Linux Browser 配置](../../scripts/npm/host/README.zh-CN.md)。
+
+当驱动返回 `liveAnnotations: false` 且媒体服务支持画面内标注时，Host 会报告 `viewerAnnotations`。实时引导只向当前画面已就绪、具有控制权限且已登记对应几何版本的客户端发送临时标记。没有匹配的客户端时，发送会失败。两种标注均不可用时仍可使用语言引导。未提供 `liveAnnotations` 的旧驱动仍沿用原有回执。
+
 实时协同捕获窗口画面时，如果原生驱动未提供显示器标识，Host 会明确返回 `displayId: null`。在 macOS 上，Host 会在取帧和启动实时协同前复用驱动权限检查结果。缺少录屏权限时返回 `computer_permissions_required`。仅当旧驱动缺少取帧方法时才走兼容路径。取帧遭到拒绝后不会再次请求截图。
 
 当操作或标注指定已观察的画面时，Host 在执行前核对帧序号、目标几何信息和 15 秒有效期。画面失效时，应重新检查目标并获取新帧。Host 会在调用原生辅助功能工具之前完成这些检查。

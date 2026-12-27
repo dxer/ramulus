@@ -131,7 +131,9 @@ function nativeFile(src, dst) {
 export function bundleLinuxSetup(root, dir) {
   const esbuild = createRequire(join(root, "apps/host/package.json"))("esbuild");
   esbuild.buildSync({
-    entryPoints: ["linux-setup.mjs", "linux-onboard.mjs"].map((file) => join(import.meta.dirname, file)),
+    entryPoints: ["linux-setup.mjs", "linux-onboard.mjs", "linux-browser.mjs"].map((file) =>
+      join(import.meta.dirname, file),
+    ),
     outdir: dir,
     outExtension: { ".js": ".mjs" },
     bundle: true,
@@ -267,7 +269,7 @@ export async function buildHost({
       "README.zh-CN.md",
       ...(computerFile ? ["bin"] : []),
       ...(computerFile && process.platform === "linux"
-        ? ["virtual-desktop.mjs", "linux-setup.mjs", "linux-onboard.mjs"]
+        ? ["virtual-desktop.mjs", "linux-setup.mjs", "linux-onboard.mjs", "linux-browser.mjs"]
         : []),
     ];
     const manifest = {

@@ -5042,6 +5042,9 @@ export const zhCN = {
   "computer.dest.title": "电脑",
   "computer.dest.subtitle": "一键直连已配对的远程电脑或本机屏幕，享受低时延沉浸式桌面体验。",
   "computer.dest.pairDevice": "配对远程电脑",
+  "computer.dest.hostsOnline": "主机在线",
+  "computer.dest.noDisplay": "主机没有可用的桌面会话。请从本机图形桌面启动主机，或配置虚拟桌面。",
+  "computer.dest.autostartDisabled": "已关闭自动启动。请在主机上启动 Computer 服务，或重新开启自动启动。",
   "computer.dest.devices": "全部设备",
   "computer.dest.liveSessions": "正在活跃",
   "computer.dest.myDevices": "我的设备",
@@ -5081,6 +5084,7 @@ export const zhCN = {
   "computer.dest.serviceNotInstalledBody": "当前主机未安装或暂不支持 Ramulus Computer 运行时。",
   "computer.dest.startService": "启动服务",
   "computer.dest.startingService": "正在启动…",
+  "computer.dest.serviceStartingBody": "桌面服务正在启动，连接成功后会自动刷新。",
   "computer.dest.recheckService": "重新检测",
   "computer.dest.handoffBadge": "待接管",
   "computer.scale.title": "画面缩放与分辨率",
@@ -5208,6 +5212,10 @@ export const zhCN = {
   "computer.wizard.fgOnly": "仅前台输入",
   "computer.wizard.currentSpace": "当前桌面",
   "computer.wizard.shareLive": "共享",
+  "computer.wizard.liveGuideInViewer":
+    "实时模式会向模型共享画面，标准模式只在提问时发送截图。引导标记仅显示在 Ramulus 的实时画面中。",
+  "computer.wizard.liveGuideWithoutAnnotations":
+    "实时模式会向模型共享画面，标准模式只在提问时发送截图。当前桌面不支持屏幕标注，助手会用语言引导你操作。",
   "computer.wizard.liveGuideHint":
     "实时模式会向模型共享画面。执行任务时，Codex 或 Pi 会收到画面变化和操作结果。助手标注，你来操作。",
   "computer.wizard.liveActHint":

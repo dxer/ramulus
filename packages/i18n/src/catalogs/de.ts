@@ -4902,6 +4902,11 @@ export const de: Record<keyof typeof zhCN, string> = {
   "computer.dest.title": "Computer",
   "computer.dest.subtitle": "Verbinde dich ablenkungsfrei mit gekoppelten Remote-Rechnern oder lokalen Displays.",
   "computer.dest.pairDevice": "Computer koppeln",
+  "computer.dest.hostsOnline": "Hosts online",
+  "computer.dest.noDisplay":
+    "Keine Desktopsitzung verfügbar. Starte den Host auf einem lokalen Desktop oder richte einen virtuellen Desktop ein.",
+  "computer.dest.autostartDisabled":
+    "Der Autostart ist aus. Starte Computer auf dem Host oder aktiviere den Autostart wieder.",
   "computer.dest.devices": "Geräte",
   "computer.dest.liveSessions": "Aktive Desktops",
   "computer.dest.myDevices": "Meine Computer",
@@ -4948,6 +4953,7 @@ export const de: Record<keyof typeof zhCN, string> = {
     "Die Ramulus Computer-Laufzeitumgebung ist auf diesem Host nicht installiert oder wird nicht unterstützt.",
   "computer.dest.startService": "Dienst starten",
   "computer.dest.startingService": "Wird gestartet…",
+  "computer.dest.serviceStartingBody": "Der Desktop-Dienst startet. Diese Ansicht wird automatisch aktualisiert.",
   "computer.dest.recheckService": "Erneut prüfen",
   "computer.dest.handoffBadge": "Benötigt dich",
   "computer.scale.title": "Bildschirmskalierung",
@@ -5087,6 +5093,10 @@ export const de: Record<keyof typeof zhCN, string> = {
   "computer.wizard.fgOnly": "Nur im Vordergrund",
   "computer.wizard.currentSpace": "Aktueller Space",
   "computer.wizard.shareLive": "Teilen",
+  "computer.wizard.liveGuideInViewer":
+    "Im Echtzeitmodus sieht das Modell diese Ansicht. Im Standardmodus erhält es pro Frage einen Screenshot. Markierungen erscheinen nur in der Live-Ansicht von Ramulus.",
+  "computer.wizard.liveGuideWithoutAnnotations":
+    "Im Echtzeitmodus sieht das Modell diese Ansicht. Im Standardmodus erhält es pro Frage einen Screenshot. Der Agent erklärt die Schritte in Worten. Markierungen auf dem Bildschirm sind hier nicht verfügbar.",
   "computer.wizard.liveGuideHint":
     "Live teilt die Ansicht mit dem Modell. Codex oder Pi erhält während der Aufgabe Änderungen und Aktionsergebnisse. Du steuerst den Computer.",
   "computer.wizard.liveActHint":

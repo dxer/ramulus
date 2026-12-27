@@ -358,6 +358,7 @@ export interface HostOptions {
   computerMediaSocketPath?: string | null;
   /** Optional callback to start/ensure the local `ramulus-computer` daemon on demand. */
   ensureComputerDaemon?: (signal?: AbortSignal) => Promise<boolean>;
+  isComputerDaemonStarting?: () => boolean;
   /** Optional custom Browser drivers for deterministic tests. */
   browserDrivers?: {
     desktopBridge?: BrowserDriver | null;
@@ -1541,6 +1542,16 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     isAgentWorkspaceVisible: (principal, workspaceId) => agentAccess.workspaceVisible(principal, workspaceId),
     ...(options.runtime?.now ? { now: options.runtime.now } : {}),
     ...(options.ensureComputerDaemon ? { ensureDaemon: options.ensureComputerDaemon } : {}),
+    ...(options.isComputerDaemonStarting ? { isDaemonStarting: options.isComputerDaemonStarting } : {}),
+    ...(process.platform === "linux" && env.RAMULUS_COMPUTER_AUTOSTART === "0"
+      ? {
+          startupBlocker:
+            /^(?:unix)?:\d+(?:\.\d+)?$/.test(env.DISPLAY ?? "") ||
+            (env.RAMULUS_COMPUTER_ENABLE_WAYLAND === "1" && env.WAYLAND_DISPLAY?.trim())
+              ? "disabled"
+              : "no-display",
+        }
+      : {}),
     probeFallback: async (signal, opts) => {
       const ext = extensions.computer();
       if (!ext) {

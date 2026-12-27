@@ -76,6 +76,8 @@ import { viewerSocketBase, viewerSocketUrl } from "./viewer-websocket.ts";
 export const ComputerStatus = z.object({
   ready: z.boolean(),
   status: z.enum(["ready", "permissions-required", "not-installed", "unavailable", "unsupported"]),
+  starting: z.boolean().optional(),
+  startupBlocker: z.enum(["disabled", "no-display"]).optional(),
   version: z.string().nullable(),
   message: z.string().nullable(),
   connected: z.boolean(),
@@ -1092,6 +1094,7 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
 
       let activeTransport: ComputerActiveTransport | null = null;
       let activeRelayLite = false;
+      let relayViewer: { id: string; signal: AbortSignal; pending: Promise<void> } | null = null;
       let activeTeardown: (() => void) | null = null;
       let activeSendControl: ((env: ComputerControlEnvelope) => Promise<void>) | null = null;
       let activeSendPose: ((pose: CursorPoseBinary) => void) | null = null;
@@ -1564,6 +1567,18 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
       }
 
       async function sendHttpControl(env: ComputerControlEnvelope, signal = lifetime.signal): Promise<void> {
+        if (env.type === "overlay.viewer") {
+          const viewer = relayViewer;
+          if (!viewer || viewer.signal.aborted) return;
+          // Preserve hide/show order without delaying input or carrying a registration across reconnects.
+          const sent = viewer.pending.then(() => postControl({ ...env, viewerId: viewer.id }, viewer.signal));
+          viewer.pending = sent.catch(() => {});
+          return sent;
+        }
+        return postControl(env, signal);
+      }
+
+      async function postControl(env: ComputerControlEnvelope, signal: AbortSignal): Promise<void> {
         const response = await deps.request(ComputerRoutes.control(sessionId), {
           method: "POST",
           body: JSON.stringify(env),
@@ -2461,7 +2476,10 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
         const initialReadTimeout = effectiveRelayReadTimeoutMs();
         if (initialReadTimeout > 0) readTimer = setTimeout(checkReadTimeout, initialReadTimeout);
 
+        const viewerId = res.headers?.get("x-ramulus-viewer-id");
+        relayViewer = viewerId ? { id: viewerId, signal: streamAbort.signal, pending: Promise.resolve() } : null;
         activeTeardown = () => {
+          relayViewer = null;
           stopReadTimeout();
           if (poseTimer !== null) {
             clearTimeout(poseTimer);

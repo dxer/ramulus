@@ -4706,6 +4706,10 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "computer.dest.subtitle":
     "Подключайтесь к сопряжённым удалённым машинам или локальным дисплеям без лишних элементов.",
   "computer.dest.pairDevice": "Сопрячь компьютер",
+  "computer.dest.hostsOnline": "Хосты в сети",
+  "computer.dest.noDisplay":
+    "Сеанс рабочего стола недоступен. Запустите хост с локального рабочего стола или настройте виртуальный рабочий стол.",
+  "computer.dest.autostartDisabled": "Автозапуск отключён. Запустите Computer на хосте или снова включите автозапуск.",
   "computer.dest.devices": "Устройства",
   "computer.dest.liveSessions": "Активные рабочие столы",
   "computer.dest.myDevices": "Мои компьютеры",
@@ -4749,6 +4753,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
     "Среда выполнения Ramulus Computer не установлена или не поддерживается на этом Host.",
   "computer.dest.startService": "Запустить службу",
   "computer.dest.startingService": "Запуск…",
+  "computer.dest.serviceStartingBody": "Служба рабочего стола запускается. Данные обновятся автоматически.",
   "computer.dest.recheckService": "Проверить снова",
   "computer.dest.handoffBadge": "Ждёт вас",
   "computer.scale.title": "Масштабирование экрана",
@@ -4888,6 +4893,10 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "computer.wizard.fgOnly": "Только на переднем плане",
   "computer.wizard.currentSpace": "Текущее пространство",
   "computer.wizard.shareLive": "Поделиться",
+  "computer.wizard.liveGuideInViewer":
+    "В реальном времени модель видит этот экран. В стандартном режиме она получает снимок при каждом вопросе. Подсказки видны только в прямой трансляции Ramulus.",
+  "computer.wizard.liveGuideWithoutAnnotations":
+    "В реальном времени модель видит этот экран. В стандартном режиме она получает снимок при каждом вопросе. Пометки на экране недоступны, поэтому агент объяснит действия словами.",
   "computer.wizard.liveGuideHint":
     "Live передаёт изображение модели. Во время задачи Codex или Pi получает изменения экрана и результаты действий. Управляете вы.",
   "computer.wizard.liveActHint":

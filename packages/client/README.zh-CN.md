@@ -2,6 +2,10 @@
 
 [English](README.md)
 
+`ComputerStatus.startupBlocker` 为可选字段。Computer 不可用时，Linux 主机可以返回 `no-display`（无桌面会话）或 `disabled`（关闭自动启动）。旧版主机会省略该字段，保留原有的重连行为。客户端可根据可选的 `ComputerStatus.starting` 标记复查启动进度，无需再次请求启动。
+
+实时画面显示首帧后，客户端通过 `overlay.viewer` 订阅引导标记。使用 HTTP 流时，SDK 通过 Host 响应头 `x-ramulus-viewer-id` 将订阅绑定到该画面流，按顺序发送显示和隐藏事件。流关闭后订阅失效。旧版 Host 未返回该响应头时，SDK 会跳过订阅。
+
 可选的 `HostClient.nativeDevices` 接口提供设备列表、二进制画面、限量日志和类型化操作。提交中断时使用原实例与命令标识调用 `result` 查询结果，不自动重试输入。传入同一台设备的上一帧 Blob 后，若画面无变化，Host 可返回 204。客户端以弱引用跟踪摘要并复用传入的 Blob。仅当 `simulatorInput` 为 `axe` 时开启模拟器输入。点击和滑动携带当前画面的原始像素尺寸，由 Host 换算坐标。
 
 管理会话通过 `HostClient.getNativeCliTools` 获取类型化的 `NativeCliReport`。调用方可区分方法缺失、旧版 Host（404）和权限不足（403）。
