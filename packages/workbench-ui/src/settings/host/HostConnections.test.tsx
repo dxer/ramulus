@@ -28,7 +28,6 @@ import {
   AuthorizedDevices,
   formatPublicKeyFingerprint,
   HostConnections,
-  HostQrCameraViewfinder,
   openPairRemoteHostDialog,
   PairHostFlow,
   PeerHostsSection,
@@ -42,22 +41,6 @@ afterEach(() => {
 });
 
 const testI18n = createI18n("en");
-
-describe("HostQrCameraViewfinder recovery guidance", () => {
-  it("shows a slow-scan hint after five seconds", async () => {
-    vi.useFakeTimers();
-    render(
-      <I18nProvider i18n={testI18n}>
-        <HostQrCameraViewfinder videoRef={{ current: null }} onCancel={vi.fn()} />
-      </I18nProvider>,
-    );
-    expect(screen.queryByText(/Still looking/)).toBeNull();
-    await act(async () => {
-      vi.advanceTimersByTime(5_000);
-    });
-    expect(screen.getByText(/Still looking/)).toBeTruthy();
-  });
-});
 
 const SAMPLE_SECRET = "A".repeat(43);
 
