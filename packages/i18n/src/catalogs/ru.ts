@@ -4482,6 +4482,9 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "set.general.openModeSplitSub": "Использовать соседнюю панель для файлов и изменений, сохраняя ручное разделение.",
   "set.general.openModeTabSub": "Открывает вкладки в текущей панели; разделение создаётся только вручную.",
   "set.general.conversation": "Диалог",
+  "set.general.autoExpandToolGroups": "Раскрывать группы инструментов при запуске",
+  "set.general.autoExpandToolGroupsSub":
+    "По завершении группа сворачивается, если вы не открыли её вручную и не просматриваете шаг.",
   "set.general.collapseCompletedWork": "Сворачивать этапы после завершения работы",
   "set.general.collapseCompletedWorkSub":
     "Собирать сообщения о ходе работы и этапы в раскрываемую сводку над итоговым ответом.",

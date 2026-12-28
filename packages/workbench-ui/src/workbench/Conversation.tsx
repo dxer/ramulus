@@ -131,6 +131,7 @@ import {
   ThreadView,
   type ThreadViewHandle,
   type TurnBranchInfo,
+  useReadingWork,
 } from "./Thread.tsx";
 import { ThreadLoading, ThreadPanePending } from "./ThreadLoading.tsx";
 import {
@@ -1198,7 +1199,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
   const collapseWork = useUi((s) => s.prefs.collapseCompletedWork);
   const busyTurnId =
     !threadConv?.hasNewer && (hostRunning || nativeTasks?.unlinked.length) ? latestTurn?.id : undefined;
-  const entries = useMemo(
+  const projected = useMemo(
     () =>
       collapseWork
         ? collapseCompletedWork(timeline, {
@@ -1235,14 +1236,6 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
     activePlanCacheRef.current = { turns, items, hasNewer, value };
     return value;
   }, [conversationHint, threadConv?.hasNewer, threadConv?.items, threadConv?.turns]);
-  const lastEntryIds = useRef<string[]>([]);
-  const entryIds = useMemo(() => {
-    const ids = lastEntryIds.current;
-    if (ids.length === entries.length && entries.every((e, i) => entryKey(e) === ids[i])) return ids;
-    lastEntryIds.current = entries.map(entryKey);
-    return lastEntryIds.current;
-  }, [entries]);
-
   const optimisticFollowUp = useMemo(() => {
     if (hostRunning && submission && submission.command.type === "agent.send" && submission.command.mode === "queue") {
       const cmd = submission.command;
@@ -1294,6 +1287,14 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
   });
 
   const readingTail = pinned && convReady && !conv?.hasNewer;
+  const entries = useReadingWork(agentId, timeline, projected, readingTail, scrollRef);
+  const lastEntryIds = useRef<string[]>([]);
+  const entryIds = useMemo(() => {
+    const ids = lastEntryIds.current;
+    if (ids.length === entries.length && entries.every((e, i) => entryKey(e) === ids[i])) return ids;
+    lastEntryIds.current = entries.map(entryKey);
+    return lastEntryIds.current;
+  }, [entries]);
   const readingTurn = useMemo(() => {
     if (!conv || conv.status !== "ready") return undefined;
     if (readingTail) return conv.turns.at(-1);
