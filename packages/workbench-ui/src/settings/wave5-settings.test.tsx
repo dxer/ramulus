@@ -158,6 +158,53 @@ async function createCloudFixtureClient(options: { mode?: "local" | "cloud"; sav
   };
 }
 
+function installFakePcmAudioContext() {
+  let processor: {
+    onaudioprocess: ((event: { inputBuffer: { getChannelData: (channel: number) => Float32Array } }) => void) | null;
+    connect: () => void;
+    disconnect: () => void;
+  } | null = null;
+
+  class FakeAudioContext {
+    sampleRate = 16_000;
+    state: AudioContextState = "running";
+    destination = {};
+    constructor() {
+      processor = {
+        onaudioprocess: null,
+        connect: () => {},
+        disconnect: () => {},
+      };
+    }
+    createMediaStreamSource() {
+      return processor;
+    }
+    createScriptProcessor() {
+      return processor;
+    }
+    createGain() {
+      return { gain: { value: 0 }, connect: () => {}, disconnect: () => {} };
+    }
+    addEventListener() {}
+    removeEventListener() {}
+    resume() {
+      return Promise.resolve();
+    }
+    close() {
+      this.state = "closed";
+      return Promise.resolve();
+    }
+  }
+
+  Object.defineProperty(window, "AudioContext", { value: FakeAudioContext, configurable: true });
+  return {
+    pushAudio() {
+      const input = new Float32Array(4096).fill(0.2);
+      processor?.onaudioprocess?.({ inputBuffer: { getChannelData: () => input } });
+    },
+  };
+}
+
 async function openSettingsPage(navLabel: string, headingLabel = navLabel) {
   fireEvent.click(screen.getByRole("button", { name: "账户与设置" }));
   fireEvent.click(await screen.findByRole("menuitem", { name: /设置/ }));
@@ -980,6 +1027,41 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
     }
   });
 
+  it("exposes the live dictation bar for ready Cloud STT and renders interim text", async () => {
+    const cloud = await createCloudFixtureClient({ mode: "cloud", savedKey: "sk-test-synthetic-9999" });
+    const previewSpy = vi.fn(async ({ final }: { final: boolean }) => (final ? "云端最终结果" : "云端中间字幕"));
+    cloud.client.previewVoiceDictation = previewSpy as NonNullable<HostClient["previewVoiceDictation"]>;
+    const audio = installFakePcmAudioContext();
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: { getUserMedia: vi.fn(async () => ({ getTracks: () => [{ stop: vi.fn() }] })) },
+      configurable: true,
+    });
+    const app = mountWithClient(cloud.client);
+    try {
+      const dlg = await openSettingsPage("语音与朗读");
+      const mic = within(dlg).getByRole("button", { name: "试说测试" });
+      expect(mic).toBeTruthy();
+
+      fireEvent.click(mic);
+      await waitFor(() => expect(dlg.querySelector('.voice-dock[data-state="listening"]')).not.toBeNull());
+
+      audio.pushAudio();
+      await waitFor(() => expect(previewSpy).toHaveBeenCalled());
+      expect(await within(dlg).findByText("云端中间字幕")).toBeTruthy();
+      expect(dlg.querySelector(".voice-dock-text.is-interim")?.textContent).toBe("云端中间字幕");
+
+      fireEvent.click(within(dlg).getByRole("button", { name: "完成" }));
+      await waitFor(() => expect(previewSpy.mock.calls.some(([input]) => input.final)).toBe(true));
+      expect(await within(dlg).findByText("云端最终结果")).toBeTruthy();
+      expect(within(dlg).getByRole("region", { name: "测试转写结果" })).toBeTruthy();
+    } finally {
+      app.dispose();
+      cloud.fixture.dispose();
+      Object.defineProperty(navigator, "mediaDevices", { value: undefined, configurable: true });
+      Object.defineProperty(window, "AudioContext", { value: undefined, configurable: true });
+    }
+  });
+
   it("saves, edits, cancels, and clears a cloud key inside the Provider Detail Sheet without retaining plaintext", async () => {
     const cloud = await createCloudFixtureClient();
     const app = mountWithClient(cloud.client);
@@ -1128,7 +1210,9 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
       });
       await act(async () => pendingA);
       expect(within(detailSheetB).queryByText("Host A diagnostic")).toBeNull();
-      expect((within(detailSheetB).getByRole("button", { name: "测试连接" }) as HTMLButtonElement).disabled).toBe(false);
+      expect((within(detailSheetB).getByRole("button", { name: "测试连接" }) as HTMLButtonElement).disabled).toBe(
+        false,
+      );
       expect(hostB.client.testCloudStt).not.toHaveBeenCalled();
     } finally {
       app.dispose();
