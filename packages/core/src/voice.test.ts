@@ -66,11 +66,7 @@ import {
 
 describe("cloud STT contracts", () => {
   it("matches the three realtime presets and defaults", () => {
-    expect(CLOUD_STT_PRESETS.map((p) => p.id)).toEqual([
-      "volcengine",
-      "dashscope",
-      "openai",
-    ]);
+    expect(CLOUD_STT_PRESETS.map((p) => p.id)).toEqual(["volcengine", "dashscope", "openai"]);
     expect(CLOUD_STT_PRESETS.flatMap((p) => p.suggestedModels)).toEqual([
       "seed-asr-realtime-2.5-261225",
       "seed-asr-realtime-2.0",
@@ -113,7 +109,13 @@ describe("cloud STT contracts", () => {
   it("validates test request and result", () => {
     expect(CloudSttTestRequest.parse({ preset: "openai", apiKey: "draft" }).preset).toBe("openai");
     expect(
-      CloudSttTestResult.parse({ ok: true, latencyMs: 12, preset: "openai", model: "gpt-live-transcribe", message: "ok" }).ok,
+      CloudSttTestResult.parse({
+        ok: true,
+        latencyMs: 12,
+        preset: "openai",
+        model: "gpt-live-transcribe",
+        message: "ok",
+      }).ok,
     ).toBe(true);
   });
   it("keeps the CORS Accept header within 128 bytes and includes vocabulary", () => {
