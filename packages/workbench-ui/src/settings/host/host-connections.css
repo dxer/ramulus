@@ -492,7 +492,7 @@
   color: var(--secondary);
   font-size: var(--text-meta);
   line-height: 1.4;
-  animation: host-cam-hint-in 280ms ease-out both;
+  animation: host-cam-hint-in var(--motion-sheet) var(--ease-standard) both;
 }
 
 .host-cam-slow-hint > .i {
