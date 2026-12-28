@@ -1005,7 +1005,7 @@ describe("Companion status, list, header, right sidebar panel & Settings search 
     const capsule = await screen.findByRole("button", { name: /Ramulus/ });
     expect(capsule.getAttribute("aria-haspopup")).toBe("menu");
     expect(capsule.textContent).toContain("Ramulus");
-    expect(capsule.querySelector(".companion-avatar")?.getAttribute("style")).toContain("--pw: 32px");
+    expect(capsule.querySelector<HTMLElement>(".companion-avatar")?.style.getPropertyValue("--pw")).toBe("28px");
     fireEvent.click(capsule.querySelector(".companion-avatar")!);
     const find = await screen.findByRole("menuitem", { name: "搜索对话" });
     expect(screen.queryByRole("menuitem", { name: /查看进度/ })).toBeNull();
@@ -1065,7 +1065,8 @@ describe("Companion status, list, header, right sidebar panel & Settings search 
     const pill = ctx.container.querySelector(".companion-mobile-identity")!;
     expect(pill.textContent).toBe("思考中");
     expect(ctx.container.textContent).not.toMatch(/Private detail|A tool label/);
-    expect(ctx.container.querySelector(".companion-mobile-portrait .companion-avatar")).not.toBeNull();
+    const portrait = ctx.container.querySelector<HTMLElement>(".companion-mobile-portrait .companion-avatar");
+    expect(portrait?.style.getPropertyValue("--pw")).toBe("80px");
     const back = screen.getByRole("button", { name: "返回" });
     expect(back.querySelector('svg[data-ic="back"]')).toBeTruthy();
     expect(back.getAttribute("aria-haspopup")).toBeNull();
