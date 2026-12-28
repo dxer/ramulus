@@ -83,17 +83,21 @@ export function chooseMacosRunner(api, { repository, branch, runId, attempt, nig
   }
   for (const { path, since } of candidates) {
     const { jobs } = api(`${path}/jobs?per_page=100`);
-    const missed = jobs
-      .filter(unassigned)
-      .filter((job) => since === null || Date.parse(job.completed_at) >= since)
-      .sort((a, b) => Date.parse(b.completed_at) - Date.parse(a.completed_at))[0];
-    if (missed) {
-      const label = missed.labels[0];
+    const missed = jobs.filter((job) => unassigned(job) && (since === null || Date.parse(job.completed_at) >= since));
+    if (!missed.length) continue;
+    // Two acquisition failures can finish seconds apart. Their order says
+    // nothing about available capacity, so keep the normal Nightly split.
+    const label = missed[0].labels[0];
+    if (missed.some((job) => job.labels[0] !== label)) {
       return {
-        runner: label === primary ? fallback : primary,
-        reason: `Job ${missed.id} received no ${label} runner.`,
+        runner: nightlyJob === "runtime" ? fallback : primary,
+        reason: "Both macOS pools had unassigned jobs in the same run. Keeping the default pool for this check.",
       };
     }
+    return {
+      runner: label === primary ? fallback : primary,
+      reason: `Job ${missed[0].id} received no ${label} runner.`,
+    };
   }
   if (nightlyJob === "runtime") return { runner: fallback, reason: "Split Nightly runtime checks from Rust." };
   return { runner: primary, reason: "No recent unassigned macOS job found." };

@@ -91,6 +91,25 @@ test("unrelated test failures do not hide an unassigned job on the same page", (
   assert.equal(chooseMacosRunner(api, { repository, runId: "9", attempt: 1, now }).runner, "macos-15-intel");
 });
 
+test("when both hosted Mac pools fail in one run, keep Nightly runtime and Rust on separate pools", () => {
+  const intel = { ...cancelled, id: 42, labels: ["macos-15-intel"] };
+  for (const later of [intel, cancelled]) {
+    const earlier = later === intel ? cancelled : intel;
+    const jobs = [earlier, { ...later, completed_at: new Date(now).toISOString() }];
+    for (const attempt of [1, 2]) {
+      const api = (path) => {
+        if (path === "runs?status=failure&per_page=10") return { workflow_runs: [run] };
+        if (path === "runs/9/attempts/1") return run;
+        return { jobs };
+      };
+      const choose = (nightlyJob) =>
+        chooseMacosRunner(api, { repository, runId: "9", attempt, nightlyJob, now }).runner;
+      assert.equal(choose("runtime"), "macos-15-intel");
+      assert.equal(choose(""), "macos-15");
+    }
+  }
+});
+
 test("a follow-up push keeps two hours of history only for the same branch", () => {
   const runs = [{ ...run, head_branch: "topic", updated_at: old }];
   const missed = { ...cancelled, completed_at: old };
