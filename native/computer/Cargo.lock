@@ -3587,6 +3587,7 @@ dependencies = [
  "fs2",
  "futures-util",
  "getrandom 0.4.4",
+ "hex",
  "hkdf 0.13.0",
  "hmac 0.13.0",
  "icu_normalizer",
