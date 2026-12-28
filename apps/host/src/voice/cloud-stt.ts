@@ -1,7 +1,6 @@
 // Zero-SDK Cloud STT adapters for OpenAI-compatible transcriptions,
 // Alibaba Cloud DashScope Qwen-ASR, and Volcengine Doubao Realtime WebSocket.
 import { randomUUID } from "node:crypto";
-import { extname } from "node:path";
 import {
   type CloudSttPresetId,
   type CloudSttProtocol,
@@ -117,30 +116,6 @@ function normalizeLanguageCode(language?: string): string | undefined {
   return base || undefined;
 }
 
-function normalizeAudioMimeAndExt(mime: string, fileName?: string): { mime: string; ext: string; fileName: string } {
-  const cleanMime = mime.split(";", 1)[0]?.trim().toLowerCase() || "audio/wav";
-  const fromName = fileName ? extname(fileName).replace(/^\./, "").toLowerCase() : "";
-  if (fromName && /^(wav|mp3|m4a|mp4|ogg|webm|flac|mpeg|mpga|aac)$/.test(fromName)) {
-    const inferredMime =
-      cleanMime && cleanMime !== "application/octet-stream"
-        ? cleanMime
-        : fromName === "mp3"
-          ? "audio/mpeg"
-          : `audio/${fromName}`;
-    return { mime: inferredMime, ext: fromName, fileName: fileName ?? `audio.${fromName}` };
-  }
-  if (cleanMime === "audio/mpeg" || cleanMime === "audio/mp3")
-    return { mime: "audio/mpeg", ext: "mp3", fileName: "audio.mp3" };
-  if (cleanMime === "audio/mp4" || cleanMime === "audio/m4a" || cleanMime === "audio/x-m4a") {
-    return { mime: "audio/mp4", ext: "m4a", fileName: "audio.m4a" };
-  }
-  if (cleanMime === "audio/ogg") return { mime: "audio/ogg", ext: "ogg", fileName: "audio.ogg" };
-  if (cleanMime === "audio/webm" || cleanMime === "video/webm")
-    return { mime: "audio/webm", ext: "webm", fileName: "audio.webm" };
-  if (cleanMime === "audio/flac") return { mime: "audio/flac", ext: "flac", fileName: "audio.flac" };
-  return { mime: "audio/wav", ext: "wav", fileName: "audio.wav" };
-}
-
 function normalizeBaseUrl(raw: string, protocol: CloudSttProtocol): string {
   const trimmed = raw.trim().replace(/\/+$/, "");
   if (!trimmed) {
@@ -167,39 +142,6 @@ function normalizeBaseUrl(raw: string, protocol: CloudSttProtocol): string {
     throw new VoiceError(400, "cloud_stt_invalid_url", "Cloud STT Base URL must use http:// or https://.");
   }
   return parsed.toString().replace(/\/+$/, "");
-}
-
-function createTimeoutSignal(
-  timeoutMs: number,
-  externalSignal?: AbortSignal,
-): {
-  signal: AbortSignal;
-  cleanup: () => void;
-  didTimeout: () => boolean;
-} {
-  const controller = new AbortController();
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    controller.abort(new Error(`Cloud STT request timed out after ${timeoutMs}ms`));
-  }, timeoutMs);
-  const onAbort = () => controller.abort(externalSignal?.reason);
-  if (externalSignal) {
-    if (externalSignal.aborted) {
-      clearTimeout(timer);
-      controller.abort(externalSignal.reason);
-    } else {
-      externalSignal.addEventListener("abort", onAbort, { once: true });
-    }
-  }
-  return {
-    signal: controller.signal,
-    didTimeout: () => timedOut,
-    cleanup: () => {
-      clearTimeout(timer);
-      externalSignal?.removeEventListener("abort", onAbort);
-    },
-  };
 }
 
 interface ParsedProviderError {
@@ -306,190 +248,8 @@ function classifyProviderError(
     combinedMessage ? `Cloud STT failed (HTTP ${status}): ${combinedMessage}` : `Cloud STT failed with HTTP ${status}.`,
   );
 }
-
-async function transcribeOpenAiCompatible(
-  params: CloudSttTranscribeParams,
-  baseUrl: string,
-  fetchFn: typeof fetch,
-  timeoutMs: number,
-  startedAt: number,
-  now: () => number,
-): Promise<CloudSttAdapterResult> {
-  const endpoint = baseUrl.endsWith("/audio/transcriptions") ? baseUrl : `${baseUrl}/audio/transcriptions`;
-  const audio = normalizeAudioMimeAndExt(params.mime, params.fileName);
-  const form = new FormData();
-  form.append("file", new Blob([new Uint8Array(params.bytes)], { type: audio.mime }), audio.fileName);
-  form.append("model", params.model);
-  form.append("response_format", "json");
-  const lang = normalizeLanguageCode(params.language);
-  if (lang) form.append("language", lang);
-
-  const timeout = createTimeoutSignal(timeoutMs, params.signal);
-  try {
-    const res = await fetchFn(endpoint, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${params.apiKey}` },
-      body: form,
-      signal: timeout.signal,
-    });
-    const bodyText = await res.text();
-    if (!res.ok) {
-      throw classifyProviderError(res.status, bodyText, [params.apiKey, params.appId]);
-    }
-    let text = "";
-    let detectedLang: string | null = lang ?? null;
-    const trimmed = bodyText.trim();
-    if (trimmed) {
-      try {
-        const parsed = JSON.parse(trimmed) as { text?: unknown; language?: unknown };
-        if (typeof parsed.text === "string") text = parsed.text;
-        if (typeof parsed.language === "string" && parsed.language.trim()) {
-          detectedLang = parsed.language.trim();
-        }
-      } catch {
-        text = trimmed;
-      }
-    }
-    return {
-      text: text.trim(),
-      language: detectedLang,
-      durationMs: Math.max(0, now() - startedAt),
-      preset: params.preset,
-      model: params.model,
-    };
-  } catch (err) {
-    if (err instanceof VoiceError) throw err;
-    if (timeout.didTimeout()) {
-      throw new VoiceError(
-        503,
-        "cloud_stt_timeout",
-        `Cloud STT request timed out after ${Math.round(timeoutMs / 1000)}s.`,
-      );
-    }
-    if (params.signal?.aborted) {
-      throw new VoiceError(409, "aborted", "Cloud STT request was aborted.");
-    }
-    const msg = redactSecretsFromText(err instanceof Error ? err.message : String(err), [params.apiKey, params.appId]);
-    throw new VoiceError(503, "cloud_stt_network", `Could not reach Cloud STT endpoint: ${msg}`);
-  } finally {
-    timeout.cleanup();
-  }
-}
-
-function extractChatCompletionText(payload: unknown): string {
-  if (!payload || typeof payload !== "object") return "";
-  const choices = (payload as { choices?: unknown }).choices;
-  if (!Array.isArray(choices) || choices.length === 0) return "";
-  const message = (choices[0] as { message?: { content?: unknown } } | undefined)?.message;
-  const content = message?.content;
-  if (typeof content === "string") return content;
-  if (Array.isArray(content)) {
-    return content
-      .map((part) => {
-        if (typeof part === "string") return part;
-        if (part && typeof part === "object" && typeof (part as { text?: unknown }).text === "string") {
-          return (part as { text: string }).text;
-        }
-        return "";
-      })
-      .join("");
-  }
-  return "";
-}
-
-async function transcribeDashScopeQwenAsr(
-  params: CloudSttTranscribeParams,
-  baseUrl: string,
-  fetchFn: typeof fetch,
-  timeoutMs: number,
-  startedAt: number,
-  now: () => number,
-): Promise<CloudSttAdapterResult> {
-  const endpoint = baseUrl.endsWith("/chat/completions") ? baseUrl : `${baseUrl}/chat/completions`;
-  if (/^wss?:\/\//i.test(baseUrl)) {
-    throw new VoiceError(
-      503,
-      "cloud_stt_realtime_unavailable",
-      "DashScope Realtime is not available in this Host build yet.",
-    );
-  }
-  const audio = normalizeAudioMimeAndExt(params.mime, params.fileName);
-  const dataUri = `data:${audio.mime};base64,${params.bytes.toString("base64")}`;
-  const lang = normalizeLanguageCode(params.language);
-
-  const messages: unknown[] = [];
-  messages.push({
-    role: "user",
-    content: [
-      {
-        type: "input_audio",
-        input_audio: {
-          data: dataUri,
-          format: audio.ext,
-        },
-      },
-    ],
-  });
-
-  const body: Record<string, unknown> = {
-    model: params.model,
-    messages,
-    stream: false,
-    asr_options: {
-      enable_itn: true,
-      ...(lang ? { language: lang } : {}),
-    },
-  };
-
-  const timeout = createTimeoutSignal(timeoutMs, params.signal);
-  try {
-    const res = await fetchFn(endpoint, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${params.apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(body),
-      signal: timeout.signal,
-    });
-    const bodyText = await res.text();
-    if (!res.ok) {
-      throw classifyProviderError(res.status, bodyText, [params.apiKey, params.appId]);
-    }
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(bodyText);
-    } catch {
-      throw new VoiceError(503, "cloud_stt_invalid_response", "DashScope returned a non-JSON response.");
-    }
-    return {
-      text: extractChatCompletionText(parsed).trim(),
-      language: lang ?? null,
-      durationMs: Math.max(0, now() - startedAt),
-      preset: params.preset,
-      model: params.model,
-    };
-  } catch (err) {
-    if (err instanceof VoiceError) throw err;
-    if (timeout.didTimeout()) {
-      throw new VoiceError(
-        503,
-        "cloud_stt_timeout",
-        `DashScope STT request timed out after ${Math.round(timeoutMs / 1000)}s.`,
-      );
-    }
-    if (params.signal?.aborted) {
-      throw new VoiceError(409, "aborted", "Cloud STT request was aborted.");
-    }
-    const msg = redactSecretsFromText(err instanceof Error ? err.message : String(err), [params.apiKey, params.appId]);
-    throw new VoiceError(503, "cloud_stt_network", `Could not reach DashScope endpoint: ${msg}`);
-  } finally {
-    timeout.cleanup();
-  }
-}
-
 function extractCanonical16kMonoPcmFromWav(bytes: Buffer): Buffer | null {
-  if (bytes.byteLength <= 44) return null;
+  if (bytes.byteLength < 44) return null;
   if (bytes.toString("ascii", 0, 4) !== "RIFF" || bytes.toString("ascii", 8, 12) !== "WAVE") return null;
   if (bytes.toString("ascii", 12, 16) !== "fmt ") return null;
   if (bytes.readUInt16LE(20) !== 1 || bytes.readUInt16LE(22) !== 1) return null;
@@ -513,254 +273,795 @@ function rawDataToString(raw: RawData): string {
   return raw.toString("utf8");
 }
 
-async function transcribeVolcengineRealtime(
-  params: CloudSttTranscribeParams,
-  wsUrl: string,
-  timeoutMs: number,
-  startedAt: number,
-  now: () => number,
-): Promise<CloudSttAdapterResult> {
-  let pcm = extractCanonical16kMonoPcmFromWav(params.bytes);
-  if (!pcm) {
-    if (!params.ensurePcm16kMono) {
-      throw new VoiceError(
-        400,
-        "unsupported_audio_format",
-        "Volcengine Realtime requires 16 kHz mono 16-bit PCM audio.",
-      );
+/** Convert a canonical WAV or an already-PCM payload to the session's 16 kHz mono PCM input. */
+async function resolvePcm16kMono(params: CloudSttTranscribeParams): Promise<Buffer> {
+  const canonical = extractCanonical16kMonoPcmFromWav(params.bytes);
+  if (canonical) return Buffer.from(canonical);
+  if (/^(?:audio\/(?:pcm|x-pcm|l16)|application\/pcm)/i.test(params.mime.trim())) {
+    if (params.bytes.byteLength % 2 !== 0) {
+      throw new VoiceError(400, "unsupported_audio_format", "Cloud STT requires 16 kHz mono 16-bit PCM audio.");
     }
-    pcm = await params.ensurePcm16kMono();
+    return Buffer.from(params.bytes);
   }
-  if (pcm.byteLength === 0) {
-    throw new VoiceError(400, "empty_audio", "Audio payload is empty.");
+  if (params.ensurePcm16kMono) {
+    const converted = await params.ensurePcm16kMono();
+    if (converted.byteLength % 2 !== 0) {
+      throw new VoiceError(400, "unsupported_audio_format", "Cloud STT requires 16 kHz mono 16-bit PCM audio.");
+    }
+    return Buffer.from(converted);
+  }
+  throw new VoiceError(400, "unsupported_audio_format", "Cloud STT requires 16 kHz mono 16-bit PCM audio.");
+}
+
+function appendEndpoint(baseUrl: string, endpoint: string): URL {
+  const url = new URL(baseUrl);
+  const path = url.pathname.replace(/\/+$/, "");
+  url.pathname = path.endsWith(endpoint) ? path : `${path}${endpoint}`;
+  return url;
+}
+
+function realtimeWsUrl(baseUrl: string, endpoint: string, query?: Record<string, string>): string {
+  const url = appendEndpoint(baseUrl, endpoint);
+  if (url.protocol === "http:") url.protocol = "ws:";
+  else if (url.protocol === "https:") url.protocol = "wss:";
+  if (url.protocol !== "ws:" && url.protocol !== "wss:") {
+    throw new VoiceError(400, "cloud_stt_invalid_url", "Cloud STT Base URL must use ws:// or wss://.");
+  }
+  if (query) {
+    for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value);
+  }
+  return url.toString();
+}
+
+function providerSessionUrl(protocol: CloudSttProtocol, baseUrl: string, model: string): string {
+  if (protocol === "volcengine_realtime") return realtimeWsUrl(baseUrl, "");
+  if (protocol === "dashscope_realtime") {
+    if (/fun-asr/i.test(model)) {
+      const url = new URL(realtimeWsUrl(baseUrl, "/inference"));
+      url.search = "";
+      return url.toString();
+    }
+    const url = new URL(realtimeWsUrl(baseUrl, "/realtime"));
+    for (const key of [...url.searchParams.keys()]) if (key.toLowerCase() === "model") url.searchParams.delete(key);
+    url.searchParams.set("model", model);
+    return url.toString();
+  }
+  const url = new URL(realtimeWsUrl(baseUrl, "/realtime"));
+  // OpenAI transcription sessions select the model in session.update. A model query
+  // is an accidental non-transcription parameter and is deliberately removed.
+  for (const key of [...url.searchParams.keys()]) if (key.toLowerCase() === "model") url.searchParams.delete(key);
+  if (!url.searchParams.has("intent")) url.searchParams.set("intent", "transcription");
+  return url.toString();
+}
+
+export interface CloudSttRealtimeSessionOptions {
+  preset: CloudSttPresetId;
+  baseUrl: string;
+  model: string;
+  apiKey: string;
+  appId?: string | null | undefined;
+  language?: string | undefined;
+  signal?: AbortSignal | undefined;
+  timeoutMs?: number | undefined;
+  now?: (() => number) | undefined;
+}
+
+export interface CloudSttRealtimeSession {
+  open(): Promise<void>;
+  pushPcm16k(pcm: Buffer): void;
+  commit(): Promise<CloudSttAdapterResult>;
+  getLatestText(): string;
+  close(): void;
+}
+
+type RealtimeProvider = CloudSttProtocol;
+type SocketMessage = Record<string, unknown>;
+
+const OPENAI_TRANSCRIPTION_MODEL = "gpt-live-transcribe";
+const OPENAI_INPUT_RATE = 16_000;
+const OPENAI_OUTPUT_RATE = 24_000;
+
+/**
+ * Upsample signed little-endian PCM16 from 16 kHz to 24 kHz using linear interpolation.
+ * The output length is deterministic for every chunk and keeps the final source sample.
+ */
+export function upsamplePcm16kTo24k(pcm: Buffer): Buffer {
+  if (pcm.byteLength === 0) return Buffer.alloc(0);
+  if (pcm.byteLength % 2 !== 0) {
+    throw new VoiceError(400, "unsupported_audio_format", "Cloud STT requires 16-bit PCM audio.");
+  }
+  const inputSamples = pcm.byteLength / 2;
+  const outputSamples = Math.max(1, Math.round((inputSamples * OPENAI_OUTPUT_RATE) / OPENAI_INPUT_RATE));
+  const output = Buffer.allocUnsafe(outputSamples * 2);
+  const ratio = OPENAI_INPUT_RATE / OPENAI_OUTPUT_RATE;
+  for (let index = 0; index < outputSamples; index += 1) {
+    const sourcePosition = index * ratio;
+    const leftIndex = Math.min(inputSamples - 1, Math.floor(sourcePosition));
+    const rightIndex = Math.min(inputSamples - 1, leftIndex + 1);
+    const fraction = sourcePosition - leftIndex;
+    const left = pcm.readInt16LE(leftIndex * 2);
+    const right = pcm.readInt16LE(rightIndex * 2);
+    const sample = Math.round(left + (right - left) * fraction);
+    output.writeInt16LE(Math.max(-32768, Math.min(32767, sample)), index * 2);
+  }
+  return output;
+}
+
+function messageType(message: SocketMessage): string {
+  if (typeof message.type === "string") return message.type;
+  const header = message.header && typeof message.header === "object" ? (message.header as SocketMessage) : null;
+  for (const key of ["name", "event", "action", "type"]) {
+    if (typeof header?.[key] === "string") return header[key] as string;
+  }
+  return "";
+}
+
+function messageError(message: SocketMessage): { code: string; message: string } {
+  const nested = message.error && typeof message.error === "object" ? (message.error as SocketMessage) : null;
+  const header = message.header && typeof message.header === "object" ? (message.header as SocketMessage) : null;
+  const payload = message.payload && typeof message.payload === "object" ? (message.payload as SocketMessage) : null;
+  const payloadError = payload?.error && typeof payload.error === "object" ? (payload.error as SocketMessage) : null;
+  const code = [nested?.code, header?.code, header?.status_code, payloadError?.code, message.code].find(
+    (value) => typeof value === "string" || typeof value === "number",
+  );
+  const text = [
+    nested?.message,
+    nested?.msg,
+    header?.message,
+    header?.status_text,
+    payloadError?.message,
+    message.message,
+  ].find((value) => typeof value === "string" && value.trim());
+  return {
+    code: code === undefined ? "" : String(code),
+    message: text === undefined ? "Realtime session failed" : String(text),
+  };
+}
+
+function classifyRealtimeError(
+  message: SocketMessage,
+  secrets: readonly (string | null | undefined)[],
+  fallbackStatus = 502,
+): VoiceError {
+  const parsed = messageError(message);
+  const code = parsed.code.toLowerCase();
+  const status =
+    code.includes("auth") || code.includes("unauthorized") || code.includes("api_key") || code === "401"
+      ? 401
+      : code === "403" || code.includes("forbidden")
+        ? 403
+        : code === "404" || code.includes("not_found")
+          ? 404
+          : code === "429" || code.includes("rate")
+            ? 429
+            : code.includes("invalid") || code.includes("missing") || code === "400"
+              ? 400
+              : fallbackStatus;
+  const safeMessage = redactSecretsFromText(parsed.message, secrets);
+  return classifyProviderError(status, JSON.stringify({ error: { code: parsed.code, message: safeMessage } }), secrets);
+}
+
+class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
+  private readonly provider: RealtimeProvider;
+  private readonly baseUrl: string;
+  private readonly model: string;
+  private readonly apiKey: string;
+  private readonly appId: string | null;
+  private readonly language: string | undefined;
+  private readonly signal: AbortSignal | undefined;
+  private readonly timeoutMs: number;
+  private readonly now: () => number;
+  private readonly startedAt: number;
+  private readonly taskId = randomUUID();
+  private readonly pendingPcm: Buffer[] = [];
+  private ws: WebSocket | null = null;
+  private openPromise: Promise<void> | null = null;
+  private openResolve: (() => void) | null = null;
+  private openReject: ((error: VoiceError) => void) | null = null;
+  private openSettled = false;
+  private ready = false;
+  private commitSent = false;
+  private closeFrameSent = false;
+  private commitPromise: Promise<CloudSttAdapterResult> | null = null;
+  private commitResolve: ((result: CloudSttAdapterResult) => void) | null = null;
+  private commitReject: ((error: VoiceError) => void) | null = null;
+  private completed = false;
+  private closed = false;
+  private latestText = "";
+  private qwenText = "";
+  private funConfirmed = "";
+  private funCurrent = "";
+  private timeoutTimer: ReturnType<typeof setTimeout> | null = null;
+  private abortListener: (() => void) | null = null;
+
+  constructor(options: CloudSttRealtimeSessionOptions) {
+    const preset = getCloudSttPreset(options.preset);
+    this.provider = preset.protocol;
+    this.baseUrl = normalizeBaseUrl(options.baseUrl, this.provider);
+    this.model = options.model.trim();
+    this.apiKey = options.apiKey.trim();
+    this.appId = options.appId?.trim() || null;
+    this.language = normalizeLanguageCode(options.language);
+    this.signal = options.signal;
+    this.timeoutMs = Math.max(1, options.timeoutMs ?? DEFAULT_CLOUD_STT_TIMEOUT_MS);
+    this.now = options.now ?? (() => Date.now());
+    this.startedAt = this.now();
   }
 
-  return await new Promise<CloudSttAdapterResult>((resolvePromise, rejectPromise) => {
-    const ws = new WebSocket(wsUrl, {
-      headers: {
-        "X-Api-Key": params.apiKey,
-      },
+  open(): Promise<void> {
+    if (this.openPromise) return this.openPromise;
+    if (this.closed) return Promise.reject(new VoiceError(409, "aborted", "Cloud STT request was aborted."));
+    this.openPromise = new Promise<void>((resolve, reject) => {
+      this.openResolve = resolve;
+      this.openReject = reject;
     });
-    let settled = false;
-    let audioSent = false;
-    let completedReceived = false;
-    const completedParts: string[] = [];
-    let lastPartial = "";
-
-    const cleanup = () => {
-      clearTimeout(timer);
-      params.signal?.removeEventListener("abort", onAbort);
-    };
-    const finishOk = (text: string) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      try {
-        ws.close();
-      } catch {
-        // ignore close errors
-      }
-      resolvePromise({
-        text: text.trim(),
-        language: null,
-        durationMs: Math.max(0, now() - startedAt),
-        preset: params.preset,
-        model: params.model,
-      });
-    };
-    const finishErr = (err: VoiceError) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      try {
-        ws.close();
-      } catch {
-        // ignore close errors
-      }
-      rejectPromise(err);
-    };
-
-    const timer = setTimeout(() => {
-      finishErr(
+    this.timeoutTimer = setTimeout(() => {
+      this.fail(
         new VoiceError(
           503,
           "cloud_stt_timeout",
-          `Volcengine Realtime STT timed out after ${Math.round(timeoutMs / 1000)}s.`,
+          `Cloud STT realtime session timed out after ${Math.round(this.timeoutMs / 1000)}s.`,
         ),
       );
-    }, timeoutMs);
-
-    const onAbort = () => {
-      finishErr(new VoiceError(409, "aborted", "Cloud STT request was aborted."));
-    };
-    if (params.signal) {
-      if (params.signal.aborted) {
-        onAbort();
-        return;
+    }, this.timeoutMs);
+    this.abortListener = () => this.fail(new VoiceError(409, "aborted", "Cloud STT request was aborted."));
+    if (this.signal) {
+      if (this.signal.aborted) {
+        this.abortListener();
+        return this.openPromise;
       }
-      params.signal.addEventListener("abort", onAbort, { once: true });
+      this.signal.addEventListener("abort", this.abortListener, { once: true });
     }
+    try {
+      const url = providerSessionUrl(this.provider, this.baseUrl, this.model);
+      const headers: Record<string, string> =
+        this.provider === "volcengine_realtime"
+          ? { "X-Api-Key": this.apiKey }
+          : { Authorization: `Bearer ${this.apiKey}` };
+      this.ws = new WebSocket(url, { headers });
+      this.attachSocketHandlers(this.ws);
+    } catch (error) {
+      this.fail(this.networkError(error));
+    }
+    return this.openPromise;
+  }
 
-    ws.on("unexpected-response", (_req, res) => {
+  pushPcm16k(pcm: Buffer): void {
+    if (this.closed || this.completed || pcm.byteLength === 0) return;
+    if (pcm.byteLength % 2 !== 0) {
+      this.fail(new VoiceError(400, "unsupported_audio_format", "Cloud STT requires 16-bit PCM audio."));
+      return;
+    }
+    const copy = Buffer.from(pcm);
+    if (this.ready && this.isSocketOpen()) {
+      try {
+        this.sendPcm(copy);
+      } catch (error) {
+        this.fail(this.networkError(error));
+      }
+      return;
+    }
+    this.pendingPcm.push(copy);
+  }
+
+  commit(): Promise<CloudSttAdapterResult> {
+    if (this.commitPromise) return this.commitPromise;
+    if (this.closed) return Promise.reject(new VoiceError(409, "aborted", "Cloud STT request was aborted."));
+    this.commitPromise = new Promise<CloudSttAdapterResult>((resolve, reject) => {
+      this.commitResolve = resolve;
+      this.commitReject = reject;
+    });
+    if (this.completed) {
+      this.resolveCommit();
+      return this.commitPromise;
+    }
+    void this.open()
+      .then(() => this.maybeCommit())
+      .catch((error: unknown) => this.fail(error instanceof VoiceError ? error : this.networkError(error)));
+    return this.commitPromise;
+  }
+
+  getLatestText(): string {
+    return this.latestText;
+  }
+
+  close(): void {
+    if (this.closed) return;
+    this.sendVolcengineClose();
+    this.closed = true;
+    this.cleanup();
+    const socket = this.ws;
+    this.ws = null;
+    if (socket) {
+      try {
+        socket.close();
+      } catch {
+        // Best effort. Closing a provider socket must not mask a transcript or caller error.
+      }
+    }
+    if (!this.openSettled) {
+      this.openSettled = true;
+      this.openReject?.(new VoiceError(409, "aborted", "Cloud STT request was aborted."));
+    }
+    if (this.commitReject && !this.completed) {
+      this.commitReject(new VoiceError(409, "aborted", "Cloud STT request was aborted."));
+      this.commitReject = null;
+      this.commitResolve = null;
+    }
+  }
+
+  private attachSocketHandlers(socket: WebSocket): void {
+    socket.on("open", () => {
+      if (this.closed) return;
+      try {
+        this.onSocketOpen();
+        if (!this.openSettled) {
+          this.openSettled = true;
+          this.openResolve?.();
+          this.openResolve = null;
+          this.openReject = null;
+        }
+      } catch (error) {
+        this.fail(error instanceof VoiceError ? error : this.networkError(error));
+      }
+    });
+    socket.on("message", (raw: RawData) => this.onMessage(raw));
+    socket.on("unexpected-response", (_request, response) => {
       let body = "";
-      res.on("data", (chunk: Buffer | string) => {
+      response.on("data", (chunk: Buffer | string) => {
         body += chunk.toString();
       });
-      res.on("end", () => {
-        const status = res.statusCode ?? 502;
+      response.on("end", () => {
         const headerCode =
-          typeof res.headers["x-api-status-code"] === "string" ? res.headers["x-api-status-code"] : null;
-        const headerMessage = typeof res.headers["x-api-message"] === "string" ? res.headers["x-api-message"] : null;
-        finishErr(classifyProviderError(status, body, [params.apiKey, params.appId], headerCode, headerMessage));
+          typeof response.headers["x-api-status-code"] === "string" ? response.headers["x-api-status-code"] : null;
+        const headerMessage =
+          typeof response.headers["x-api-message"] === "string" ? response.headers["x-api-message"] : null;
+        this.fail(
+          classifyProviderError(response.statusCode ?? 502, body, [this.apiKey, this.appId], headerCode, headerMessage),
+        );
       });
     });
-
-    ws.on("open", () => {
-      // Live-verified 2026 Volcengine Realtime rule:
-      // omit `session.audio.input.transcription.language` for seed-asr-realtime-* models.
-      ws.send(
-        JSON.stringify({
-          type: "session.create",
-          event_id: randomUUID(),
-          session: {
-            type: "transcription",
-            audio: {
-              input: {
-                format: { type: "pcm", rate: 16_000 },
-                transcription: { model: params.model },
-                turn_detection: null,
-              },
-            },
-          },
-        }),
-      );
-    });
-
-    ws.on("message", (raw) => {
-      if (settled) return;
-      let msg: Record<string, unknown>;
-      try {
-        msg = JSON.parse(rawDataToString(raw)) as Record<string, unknown>;
-      } catch {
-        return;
-      }
-      const type = typeof msg.type === "string" ? msg.type : "";
-      if (type === "session.created" && !audioSent) {
-        audioSent = true;
-        for (let offset = 0; offset < pcm.byteLength; offset += VOLCENGINE_PCM_CHUNK_BYTES) {
-          const slice = pcm.subarray(offset, offset + VOLCENGINE_PCM_CHUNK_BYTES);
-          ws.send(
-            JSON.stringify({
-              type: "input_audio_buffer.append",
-              event_id: randomUUID(),
-              audio: slice.toString("base64"),
-            }),
-          );
-        }
-        ws.send(JSON.stringify({ type: "input_audio_buffer.commit", event_id: randomUUID() }));
-        return;
-      }
-      if (type === "conversation.item.input_audio_transcription.partial") {
-        if (typeof msg.partial_transcript === "string") {
-          lastPartial = msg.partial_transcript;
-        }
-        return;
-      }
-      if (type === "conversation.item.input_audio_transcription.completed") {
-        completedReceived = true;
-        if (typeof msg.transcript === "string" && msg.transcript.trim()) {
-          completedParts.push(msg.transcript.trim());
-        }
-        // The completed transcript is authoritative. Closing the upstream session is
-        // best-effort cleanup and must never delay the result returned to the caller.
-        try {
-          if (ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({ type: "session.close", event_id: randomUUID() }));
-          }
-        } catch {
-          // ignore best-effort close failures
-        }
-        finishOk(completedParts.join(" ") || lastPartial);
-        return;
-      }
-      if (type === "session.closed") {
-        const text = completedReceived ? completedParts.join(" ") : lastPartial;
-        finishOk(text);
-        return;
-      }
-      if (type === "session.failed" || type === "error") {
-        const errObj = msg.error && typeof msg.error === "object" ? (msg.error as Record<string, unknown>) : null;
-        const code = typeof errObj?.code === "string" ? errObj.code : "";
-        const errMsg = redactSecretsFromText(
-          typeof errObj?.message === "string" ? errObj.message : "Volcengine Realtime session failed",
-          [params.apiKey, params.appId],
-        );
-        const status =
-          code === "invalid_value" || code === "missing_required_parameter"
-            ? 400
-            : code.includes("auth") || code.includes("key")
-              ? 401
-              : 502;
-        finishErr(classifyProviderError(status, JSON.stringify({ error: { code, message: errMsg } }), [params.apiKey]));
-      }
-    });
-
-    ws.on("error", (err) => {
-      const msg = redactSecretsFromText(err.message || "WebSocket connection failed", [params.apiKey, params.appId]);
-      finishErr(new VoiceError(503, "cloud_stt_network", `Volcengine Realtime connection failed: ${msg}`));
-    });
-
-    ws.on("close", (code, reasonBuf) => {
-      if (settled) return;
-      if (completedReceived) {
-        finishOk(completedParts.join(" "));
-        return;
-      }
-      const reason = redactSecretsFromText(reasonBuf.toString("utf8").trim(), [params.apiKey, params.appId]);
-      finishErr(
+    socket.on("error", (error) => this.fail(this.networkError(error)));
+    socket.on("close", (code, reason) => {
+      if (this.closed || this.completed) return;
+      const safeReason = redactSecretsFromText(reason.toString("utf8").trim(), [this.apiKey, this.appId]);
+      this.fail(
         new VoiceError(
           503,
           "cloud_stt_ws_closed",
-          reason
-            ? `Volcengine Realtime closed unexpectedly (code ${code}: ${reason}).`
-            : `Volcengine Realtime closed unexpectedly (code ${code}).`,
+          safeReason
+            ? `Cloud STT realtime closed unexpectedly (code ${code}: ${safeReason}).`
+            : `Cloud STT realtime closed unexpectedly (code ${code}).`,
         ),
       );
     });
-  });
+  }
+
+  private onSocketOpen(): void {
+    if (this.provider === "volcengine_realtime") {
+      this.sendJson({
+        type: "session.create",
+        event_id: randomUUID(),
+        session: {
+          type: "transcription",
+          audio: {
+            input: {
+              format: { type: "pcm", rate: 16_000 },
+              transcription: { model: this.model },
+              turn_detection: null,
+            },
+          },
+        },
+      });
+      return;
+    }
+    if (this.provider === "dashscope_realtime") {
+      if (/fun-asr/i.test(this.model)) {
+        this.sendJson({
+          header: { action: "run-task", task_id: this.taskId, streaming: "duplex" },
+          payload: {
+            task_group: "audio",
+            task: "asr",
+            function: "recognition",
+            model: this.model,
+            parameters: {
+              format: "pcm",
+              sample_rate: 16_000,
+              ...(this.language ? { language_hints: [this.language] } : {}),
+            },
+            input: {},
+          },
+        });
+      }
+      return;
+    }
+    this.sendJson({
+      type: "session.update",
+      session: {
+        type: "transcription",
+        audio: {
+          input: {
+            format: { type: "audio/pcm", rate: OPENAI_OUTPUT_RATE },
+            transcription: {
+              model: OPENAI_TRANSCRIPTION_MODEL,
+              ...(this.language ? { languages: [this.language] } : {}),
+            },
+            turn_detection: null,
+          },
+        },
+      },
+    });
+    this.ready = true;
+    this.flushPending();
+    this.maybeCommit();
+  }
+
+  private onMessage(raw: RawData): void {
+    if (this.closed || this.completed) return;
+    let message: SocketMessage;
+    try {
+      const text = rawDataToString(raw);
+      message = JSON.parse(text) as SocketMessage;
+    } catch {
+      return;
+    }
+    const type = messageType(message).toLowerCase();
+    try {
+      if (this.provider === "volcengine_realtime") {
+        this.onVolcengineMessage(type, message);
+        return;
+      }
+      if (this.provider === "dashscope_realtime") {
+        if (/fun-asr/i.test(this.model)) this.onFunAsrMessage(type, message);
+        else this.onQwenMessage(type, message);
+        return;
+      }
+      this.onOpenAiMessage(type, message);
+    } catch (error) {
+      this.fail(error instanceof VoiceError ? error : this.networkError(error));
+    }
+  }
+
+  private onVolcengineMessage(type: string, message: SocketMessage): void {
+    if (type === "session.created") {
+      this.ready = true;
+      this.flushPending();
+      this.maybeCommit();
+      return;
+    }
+    if (type === "conversation.item.input_audio_transcription.partial") {
+      const text =
+        typeof message.partial_transcript === "string"
+          ? message.partial_transcript
+          : typeof message.delta === "string"
+            ? message.delta
+            : message.text;
+      if (typeof text === "string") this.latestText = text;
+      return;
+    }
+    if (type === "conversation.item.input_audio_transcription.completed") {
+      const text =
+        typeof message.transcript === "string" && message.transcript.trim()
+          ? message.transcript
+          : typeof message.text === "string" && message.text.trim()
+            ? message.text
+            : this.latestText;
+      this.finish(text);
+      return;
+    }
+    if (type === "session.failed" || type === "error")
+      this.fail(classifyRealtimeError(message, [this.apiKey, this.appId]));
+  }
+
+  private onQwenMessage(type: string, message: SocketMessage): void {
+    if (type === "session.created") {
+      this.sendJson({
+        type: "session.update",
+        session: {
+          input_audio_format: "pcm",
+          sample_rate: 16_000,
+          turn_detection: null,
+          input_audio_transcription: {
+            model: this.model,
+            ...(this.language ? { language: this.language } : {}),
+          },
+        },
+      });
+      this.ready = true;
+      this.flushPending();
+      this.maybeCommit();
+      return;
+    }
+    if (type.endsWith(".delta") || type === "delta") {
+      const delta = typeof message.delta === "string" ? message.delta : "";
+      if (delta) {
+        this.qwenText += delta;
+        this.latestText = this.qwenText;
+      }
+      return;
+    }
+    if (type.endsWith(".text") || type === "text") {
+      const text =
+        typeof message.text === "string"
+          ? message.text
+          : typeof message.transcript === "string"
+            ? message.transcript
+            : "";
+      if (text) {
+        this.qwenText = text;
+        this.latestText = text;
+      }
+      return;
+    }
+    if (type.endsWith(".completed") || type === "completed") {
+      const text =
+        typeof message.transcript === "string" && message.transcript.trim()
+          ? message.transcript
+          : typeof message.text === "string" && message.text.trim()
+            ? message.text
+            : this.latestText;
+      this.finish(text);
+      return;
+    }
+    if (type === "error" || type === "session.failed" || type.endsWith(".failed")) {
+      this.fail(classifyRealtimeError(message, [this.apiKey, this.appId]));
+    }
+  }
+
+  private onFunAsrMessage(type: string, message: SocketMessage): void {
+    if (type === "task-started" || type.endsWith(".task-started")) {
+      this.ready = true;
+      this.flushPending();
+      this.maybeCommit();
+      return;
+    }
+    if (type === "result-generated" || type.endsWith(".result-generated")) {
+      this.updateFunSentence(message);
+      return;
+    }
+    if (type === "task-finished" || type.endsWith(".task-finished")) {
+      this.updateFunSentence(message);
+      this.finish(this.funConfirmed + this.funCurrent);
+      return;
+    }
+    if (type === "error" || type === "task-failed" || type.endsWith(".failed")) {
+      this.fail(classifyRealtimeError(message, [this.apiKey, this.appId]));
+    }
+  }
+
+  private updateFunSentence(message: SocketMessage): void {
+    const payload = message.payload && typeof message.payload === "object" ? (message.payload as SocketMessage) : null;
+    const output = payload?.output && typeof payload.output === "object" ? (payload.output as SocketMessage) : null;
+    const sentenceValue = output?.sentence;
+    const sentence =
+      sentenceValue && typeof sentenceValue === "object" && !Array.isArray(sentenceValue)
+        ? (sentenceValue as SocketMessage)
+        : Array.isArray(sentenceValue) && sentenceValue[0] && typeof sentenceValue[0] === "object"
+          ? (sentenceValue[0] as SocketMessage)
+          : null;
+    const text = [sentence?.text, output?.text, message.text].find((value) => typeof value === "string");
+    if (typeof text !== "string") return;
+    const ended = [
+      sentence?.sentence_end,
+      sentence?.is_final,
+      sentence?.final,
+      output?.sentence_end,
+      message.sentence_end,
+    ].some((value) => value === true || value === "true" || value === 1);
+    if (ended) {
+      this.funConfirmed += text || this.funCurrent;
+      this.funCurrent = "";
+    } else {
+      this.funCurrent = text;
+    }
+    this.latestText = this.funConfirmed + this.funCurrent;
+  }
+
+  private onOpenAiMessage(type: string, message: SocketMessage): void {
+    if (type.endsWith(".delta") || type === "delta") {
+      const delta = typeof message.delta === "string" ? message.delta : "";
+      if (delta) this.latestText += delta;
+      return;
+    }
+    if (type.endsWith(".completed") || type === "completed") {
+      const text =
+        typeof message.transcript === "string" && message.transcript.trim()
+          ? message.transcript
+          : typeof message.text === "string" && message.text.trim()
+            ? message.text
+            : this.latestText;
+      this.finish(text);
+      return;
+    }
+    if (type === "error" || type.endsWith(".failed"))
+      this.fail(classifyRealtimeError(message, [this.apiKey, this.appId]));
+  }
+
+  private sendPcm(pcm: Buffer): void {
+    if (this.provider === "volcengine_realtime") {
+      for (let offset = 0; offset < pcm.byteLength; offset += VOLCENGINE_PCM_CHUNK_BYTES) {
+        const slice = pcm.subarray(offset, offset + VOLCENGINE_PCM_CHUNK_BYTES);
+        this.sendJson({ type: "input_audio_buffer.append", event_id: randomUUID(), audio: slice.toString("base64") });
+      }
+      return;
+    }
+    if (this.provider === "dashscope_realtime" && /fun-asr/i.test(this.model)) {
+      this.sendBinary(pcm);
+      return;
+    }
+    const audio =
+      this.provider === "openai_realtime" ? upsamplePcm16kTo24k(pcm).toString("base64") : pcm.toString("base64");
+    this.sendJson({ type: "input_audio_buffer.append", audio });
+  }
+
+  private maybeCommit(): void {
+    if (!this.commitResolve || this.commitSent || this.completed || !this.ready) return;
+    this.flushPending();
+    if (this.closed) return;
+    this.commitSent = true;
+    if (this.provider === "dashscope_realtime" && /fun-asr/i.test(this.model)) {
+      this.sendJson({ header: { action: "finish-task", task_id: this.taskId }, payload: {} });
+      return;
+    }
+    this.sendJson({ type: "input_audio_buffer.commit" });
+    if (this.provider === "dashscope_realtime") this.sendJson({ type: "session.finish" });
+  }
+
+  private flushPending(): void {
+    if (!this.ready || !this.isSocketOpen() || this.pendingPcm.length === 0) return;
+    const pending = this.pendingPcm.splice(0, this.pendingPcm.length);
+    try {
+      for (const pcm of pending) this.sendPcm(pcm);
+    } catch (error) {
+      this.fail(error instanceof VoiceError ? error : this.networkError(error));
+    }
+  }
+
+  private sendJson(message: Record<string, unknown>): void {
+    if (!this.ws || !this.isSocketOpen()) throw new Error("Cloud STT WebSocket is not open");
+    this.ws.send(JSON.stringify(message));
+  }
+
+  private sendBinary(pcm: Buffer): void {
+    if (!this.ws || !this.isSocketOpen()) throw new Error("Cloud STT WebSocket is not open");
+    this.ws.send(pcm);
+  }
+
+  private isSocketOpen(): boolean {
+    if (!this.ws) return false;
+    const state = this.ws.readyState as number;
+    return state === undefined || state === 1 || state === WebSocket.OPEN;
+  }
+
+  private finish(text: string): void {
+    if (this.completed || this.closed) return;
+    this.latestText = text.trim();
+    this.completed = true;
+    this.cleanup();
+    this.sendVolcengineClose();
+    const socket = this.ws;
+    this.ws = null;
+    try {
+      socket?.close();
+    } catch {
+      // ignore close errors
+    }
+    this.resolveCommit();
+  }
+
+  private sendVolcengineClose(): void {
+    if (this.provider !== "volcengine_realtime" || this.closeFrameSent || !this.isSocketOpen()) return;
+    this.closeFrameSent = true;
+    try {
+      this.sendJson({ type: "session.close", event_id: randomUUID() });
+    } catch {
+      // Best effort cleanup. Do not delay the completed transcript or cancellation.
+    }
+  }
+
+  private resolveCommit(): void {
+    if (!this.commitResolve) return;
+    const resolve = this.commitResolve;
+    this.commitResolve = null;
+    this.commitReject = null;
+    resolve({
+      text: this.latestText,
+      language: this.provider === "volcengine_realtime" ? null : (this.language ?? null),
+      durationMs: Math.max(0, this.now() - this.startedAt),
+      preset:
+        this.provider === "volcengine_realtime"
+          ? "volcengine"
+          : this.provider === "dashscope_realtime"
+            ? "dashscope"
+            : "openai",
+      model: this.model,
+    });
+  }
+
+  private fail(error: VoiceError): void {
+    if (this.closed || this.completed) return;
+    this.closed = true;
+    this.cleanup();
+    const socket = this.ws;
+    this.ws = null;
+    try {
+      socket?.close();
+    } catch {
+      // ignore close errors
+    }
+    if (!this.openSettled) {
+      this.openSettled = true;
+      this.openReject?.(error);
+      this.openResolve = null;
+      this.openReject = null;
+    }
+    if (this.commitReject) {
+      this.commitReject(error);
+      this.commitResolve = null;
+      this.commitReject = null;
+    }
+  }
+
+  private cleanup(): void {
+    if (this.timeoutTimer) {
+      clearTimeout(this.timeoutTimer);
+      this.timeoutTimer = null;
+    }
+    if (this.signal && this.abortListener) {
+      this.signal.removeEventListener("abort", this.abortListener);
+      this.abortListener = null;
+    }
+  }
+
+  private networkError(error: unknown): VoiceError {
+    const message = redactSecretsFromText(error instanceof Error ? error.message : String(error), [
+      this.apiKey,
+      this.appId,
+    ]);
+    return new VoiceError(
+      503,
+      "cloud_stt_network",
+      `Could not reach Cloud STT endpoint: ${message || "connection failed"}`,
+    );
+  }
+}
+
+export function openCloudSttRealtimeSession(options: CloudSttRealtimeSessionOptions): CloudSttRealtimeSession {
+  const apiKey = options.apiKey.trim();
+  if (!apiKey) throw new VoiceError(400, "cloud_stt_not_configured", "Cloud STT API key is not configured.");
+  const model = options.model.trim();
+  if (!model) throw new VoiceError(400, "cloud_stt_invalid_model", "Cloud STT model ID is required.");
+  return new CloudSttRealtimeSessionImpl({ ...options, apiKey, model });
 }
 
 export async function transcribeWithCloudStt(params: CloudSttTranscribeParams): Promise<CloudSttAdapterResult> {
   const apiKey = params.apiKey.trim();
-  if (!apiKey) {
-    throw new VoiceError(400, "cloud_stt_not_configured", "Cloud STT API key is not configured.");
-  }
+  if (!apiKey) throw new VoiceError(400, "cloud_stt_not_configured", "Cloud STT API key is not configured.");
   const model = params.model.trim();
-  if (!model) {
-    throw new VoiceError(400, "cloud_stt_invalid_model", "Cloud STT model ID is required.");
+  if (!model) throw new VoiceError(400, "cloud_stt_invalid_model", "Cloud STT model ID is required.");
+  const preset = getCloudSttPreset(params.preset);
+  const baseUrl = normalizeBaseUrl(params.baseUrl, preset.protocol);
+  const pcm = await resolvePcm16kMono({ ...params, apiKey, model });
+  if (pcm.byteLength === 0) throw new VoiceError(400, "empty_audio", "Audio payload is empty.");
+  const session = openCloudSttRealtimeSession({
+    preset: params.preset,
+    baseUrl,
+    model,
+    apiKey,
+    appId: params.appId,
+    language: params.language,
+    signal: params.signal,
+    timeoutMs: params.timeoutMs ?? DEFAULT_CLOUD_STT_TIMEOUT_MS,
+    now: params.now,
+  });
+  try {
+    await session.open();
+    session.pushPcm16k(pcm);
+    return await session.commit();
+  } catch (error) {
+    session.close();
+    throw error;
   }
-  const presetDef = getCloudSttPreset(params.preset);
-  const baseUrl = normalizeBaseUrl(params.baseUrl, presetDef.protocol);
-  const fetchFn = params.fetchFn ?? fetch;
-  const now = params.now ?? (() => Date.now());
-  const timeoutMs = params.timeoutMs ?? DEFAULT_CLOUD_STT_TIMEOUT_MS;
-  const startedAt = now();
-
-  const normalizedParams: CloudSttTranscribeParams = { ...params, apiKey, model };
-  if (presetDef.protocol === "openai_realtime") {
-    if (/^wss?:\/\//i.test(baseUrl)) {
-      throw new VoiceError(
-        503,
-        "cloud_stt_realtime_unavailable",
-        "OpenAI Realtime is not available in this Host build yet.",
-      );
-    }
-    return await transcribeOpenAiCompatible(normalizedParams, baseUrl, fetchFn, timeoutMs, startedAt, now);
-  }
-  if (presetDef.protocol === "dashscope_realtime") {
-    return await transcribeDashScopeQwenAsr(normalizedParams, baseUrl, fetchFn, timeoutMs, startedAt, now);
-  }
-  return await transcribeVolcengineRealtime(normalizedParams, baseUrl, timeoutMs, startedAt, now);
 }
 
 export async function testCloudSttConnection(params: {
@@ -811,14 +1112,13 @@ export async function testCloudSttConnection(params: {
   }
 
   try {
-    const silentWav = createSilentProbeWav16k(400);
     const result = await transcribeWithCloudStt({
       preset: params.preset,
       baseUrl,
       model,
       apiKey,
       appId: params.appId ?? null,
-      bytes: silentWav,
+      bytes: createSilentProbeWav16k(400),
       mime: "audio/wav",
       fileName: "probe-400ms.wav",
       signal: params.signal,

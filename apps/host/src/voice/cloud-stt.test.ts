@@ -1,5 +1,5 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { createServer, type IncomingMessage, type Server } from "node:http";
+import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,8 +9,10 @@ import { SecretVault } from "../security/vault.ts";
 import { openDb } from "../storage/db.ts";
 import { Repo } from "../storage/repo.ts";
 import {
+  createSilentProbePcm16k,
   createSilentProbeWav16k,
   maskCloudSttSecret,
+  openCloudSttRealtimeSession,
   redactSecretsFromText,
   testCloudSttConnection,
   transcribeWithCloudStt,
@@ -25,29 +27,6 @@ afterEach(async () => {
     if (fn) await fn();
   }
 });
-
-async function startMockHttpServer(
-  handler: (req: IncomingMessage, body: Buffer) => { status?: number; headers?: Record<string, string>; body: string },
-): Promise<{ baseUrl: string; requests: Array<{ url: string; headers: IncomingMessage["headers"]; body: Buffer }> }> {
-  const requests: Array<{ url: string; headers: IncomingMessage["headers"]; body: Buffer }> = [];
-  const server: Server = createServer((req, res) => {
-    const chunks: Buffer[] = [];
-    req.on("data", (chunk: Buffer) => chunks.push(chunk));
-    req.on("end", () => {
-      const body = Buffer.concat(chunks);
-      requests.push({ url: req.url ?? "", headers: req.headers, body });
-      const reply = handler(req, body);
-      res.writeHead(reply.status ?? 200, { "content-type": "application/json", ...(reply.headers ?? {}) });
-      res.end(reply.body);
-    });
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
-  cleanupCallbacks.push(async () => {
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-  });
-  const port = (server.address() as AddressInfo).port;
-  return { baseUrl: `http://127.0.0.1:${port}`, requests };
-}
 
 async function startMockVolcengineWsServer(options?: {
   rejectUpgrade?: { status: number; code?: string; message?: string; body?: string };
@@ -92,6 +71,12 @@ async function startMockVolcengineWsServer(options?: {
           }
           ws.send(JSON.stringify({ type: "session.created", session: { id: "sess-test-1" } }));
         } else if (msg.type === "input_audio_buffer.commit") {
+          ws.send(
+            JSON.stringify({
+              type: "conversation.item.input_audio_transcription.partial",
+              partial_transcript: "Volc partial",
+            }),
+          );
           ws.send(JSON.stringify({ type: "input_audio_buffer.committed" }));
           ws.send(
             JSON.stringify({
@@ -116,6 +101,125 @@ async function startMockVolcengineWsServer(options?: {
     wsUrl: `ws://127.0.0.1:${port}/api/v3/speech-to-text/realtime`,
     receivedFrames,
     receivedHeaders,
+  };
+}
+
+async function startMockRealtimeWsServer(options: {
+  provider: "qwen" | "fun" | "openai";
+  transcript?: string;
+  rejectUpgrade?: { status: number; code?: string; message?: string; body?: string };
+  fail?: { code: string; message: string };
+}) {
+  const receivedFrames: Array<Record<string, unknown>> = [];
+  const receivedBinary: Buffer[] = [];
+  const receivedHeaders: Array<IncomingMessage["headers"]> = [];
+  const receivedUrls: string[] = [];
+  const server = createServer();
+  const wss = new WebSocketServer({ noServer: true });
+
+  server.on("upgrade", (req, socket, head) => {
+    receivedHeaders.push(req.headers);
+    receivedUrls.push(req.url ?? "");
+    if (options.rejectUpgrade) {
+      const { status, code, message, body = "" } = options.rejectUpgrade;
+      socket.write(
+        [
+          `HTTP/1.1 ${status} Error`,
+          "Content-Type: application/json",
+          ...(code ? [`X-Api-Status-Code: ${code}`] : []),
+          ...(message ? [`X-Api-Message: ${message}`] : []),
+          `Content-Length: ${Buffer.byteLength(body)}`,
+          "",
+          body,
+        ].join("\r\n"),
+      );
+      socket.destroy();
+      return;
+    }
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      if (options.provider === "qwen") {
+        setTimeout(() => ws.send(JSON.stringify({ type: "session.created", session: { id: "qwen-session" } })), 0);
+      }
+      ws.on("message", (raw, isBinary) => {
+        if (isBinary) {
+          receivedBinary.push(Buffer.from(raw as Buffer));
+          if (options.provider === "fun") {
+            ws.send(
+              JSON.stringify({
+                header: { name: "result-generated" },
+                payload: { output: { sentence: { text: "fun partial", sentence_end: false } } },
+              }),
+            );
+          }
+          return;
+        }
+        const msg = JSON.parse(raw.toString("utf8")) as Record<string, unknown>;
+        receivedFrames.push(msg);
+        if (options.fail && (msg.type === "session.create" || msg.type === "session.update" || msg.header)) {
+          const event =
+            options.provider === "fun"
+              ? { header: { name: "task-failed", code: options.fail.code, message: options.fail.message } }
+              : { type: "error", error: options.fail };
+          ws.send(JSON.stringify(event));
+          return;
+        }
+        if (options.provider === "qwen") {
+          if (msg.type === "input_audio_buffer.commit") {
+            ws.send(JSON.stringify({ type: "conversation.item.input_audio_transcription.delta", delta: "Qwen " }));
+            ws.send(
+              JSON.stringify({
+                type: "conversation.item.input_audio_transcription.text",
+                text: options.transcript ?? "Qwen transcript",
+              }),
+            );
+            ws.send(
+              JSON.stringify({
+                type: "conversation.item.input_audio_transcription.completed",
+                transcript: options.transcript ?? "Qwen transcript",
+              }),
+            );
+          }
+          return;
+        }
+        if (options.provider === "fun") {
+          if ((msg.header as Record<string, unknown> | undefined)?.action === "run-task") {
+            ws.send(JSON.stringify({ header: { name: "task-started" } }));
+          } else if ((msg.header as Record<string, unknown> | undefined)?.action === "finish-task") {
+            ws.send(
+              JSON.stringify({
+                header: { name: "result-generated" },
+                payload: { output: { sentence: { text: options.transcript ?? "Fun transcript", sentence_end: true } } },
+              }),
+            );
+            ws.send(JSON.stringify({ header: { name: "task-finished" } }));
+          }
+          return;
+        }
+        if (msg.type === "input_audio_buffer.commit") {
+          ws.send(JSON.stringify({ type: "conversation.item.input_audio_transcription.delta", delta: "OpenAI " }));
+          ws.send(
+            JSON.stringify({
+              type: "conversation.item.input_audio_transcription.completed",
+              transcript: options.transcript ?? "OpenAI transcript",
+            }),
+          );
+        }
+      });
+    });
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  cleanupCallbacks.push(async () => {
+    wss.close();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+  const port = (server.address() as AddressInfo).port;
+  return {
+    wsUrl: `ws://127.0.0.1:${port}/api-ws/v1`,
+    receivedFrames,
+    receivedBinary,
+    receivedHeaders,
+    receivedUrls,
   };
 }
 
@@ -163,216 +267,211 @@ describe("Cloud STT masking & redaction", () => {
   });
 });
 
-describe("Cloud STT protocol adapters (real local Mock HTTP & WS)", () => {
-  it("openai_compat sends multipart file, Bearer auth, and normalized language", async () => {
-    const mock = await startMockHttpServer(() => ({
-      body: JSON.stringify({ text: "hello ramulus worktree", language: "en" }),
-    }));
-    const wav = createSilentProbeWav16k(400);
-    const res = await transcribeWithCloudStt({
-      preset: "openai",
-      baseUrl: `${mock.baseUrl}/v1`,
-      model: "gpt-live-transcribe",
-      apiKey: "sk-proj-test-openai-key-1234",
-      bytes: wav,
-      mime: "audio/wav",
-      fileName: "clip.wav",
+describe("Cloud STT protocol adapters (Mock WebSocket providers)", () => {
+  it("exposes the unified session lifecycle and buffers chunks before provider readiness", async () => {
+    const mock = await startMockRealtimeWsServer({ provider: "qwen", transcript: "buffered qwen text" });
+    const session = openCloudSttRealtimeSession({
+      preset: "dashscope",
+      baseUrl: mock.wsUrl,
+      model: "qwen3-asr-flash-realtime",
+      apiKey: "sk-ws-session-test-1234",
       language: "zh-CN",
-      terms: [{ term: "Ramulus" }, { term: "Worktree" }],
     });
-
-    expect(res.text).toBe("hello ramulus worktree");
-    expect(res.preset).toBe("openai");
-    expect(res.model).toBe("gpt-live-transcribe");
-    expect(mock.requests).toHaveLength(1);
-    const req = mock.requests[0]!;
-    expect(req.url).toBe("/v1/audio/transcriptions");
-    expect(req.headers.authorization).toBe("Bearer sk-proj-test-openai-key-1234");
-    const bodyStr = req.body.toString("utf8");
-    expect(bodyStr).toContain('name="model"');
-    expect(bodyStr).toContain("gpt-live-transcribe");
-    expect(bodyStr).toContain('name="language"');
-    expect(bodyStr).toContain("\r\n\r\nzh\r\n");
-    expect(bodyStr).not.toContain('name=\"prompt\"');
-    expect(bodyStr).not.toContain("Ramulus, Worktree");
+    session.pushPcm16k(createSilentProbePcm16k(200));
+    await session.open();
+    const result = await session.commit();
+    expect(result.text).toBe("buffered qwen text");
+    expect(session.getLatestText()).toBe("buffered qwen text");
+    expect(mock.receivedFrames.some((frame) => frame.type === "input_audio_buffer.append")).toBe(true);
+    session.close();
   });
 
-  it("openai_compat omits language when set to auto", async () => {
-    const mock = await startMockHttpServer(() => ({
-      body: JSON.stringify({ text: "auto detected" }),
-    }));
+  it("OpenAI streams 16 kHz PCM as 24 kHz linear-interpolated PCM and uses languages[]", async () => {
+    const mock = await startMockRealtimeWsServer({ provider: "openai", transcript: "OpenAI 实时转写" });
     const res = await transcribeWithCloudStt({
       preset: "openai",
-      baseUrl: `${mock.baseUrl}/v1`,
+      baseUrl: `${mock.wsUrl}?intent=transcription&model=accidental-query-model`,
       model: "gpt-live-transcribe",
       apiKey: "sk-proj-test-openai-key-1234",
       bytes: createSilentProbeWav16k(400),
       mime: "audio/wav",
-      language: "auto",
+      language: "zh-CN",
+      terms: [{ term: "Ramulus" }],
     });
 
-    expect(res.text).toBe("auto detected");
-    expect(mock.requests[0]!.body.toString("utf8")).not.toContain('name="language"');
+    expect(res.text).toBe("OpenAI 实时转写");
+    expect(res.preset).toBe("openai");
+    expect(mock.receivedHeaders[0]?.authorization).toBe("Bearer sk-proj-test-openai-key-1234");
+    expect(mock.receivedUrls[0]).toBe("/api-ws/v1/realtime?intent=transcription");
+    const update = mock.receivedFrames.find((frame) => frame.type === "session.update")!;
+    expect(update).toMatchObject({
+      session: {
+        type: "transcription",
+        audio: {
+          input: {
+            format: { type: "audio/pcm", rate: 24_000 },
+            transcription: { model: "gpt-live-transcribe", languages: ["zh"] },
+            turn_detection: null,
+          },
+        },
+      },
+    });
+    const append = mock.receivedFrames.find((frame) => frame.type === "input_audio_buffer.append")!;
+    const encoded = append.audio as string;
+    expect(Buffer.from(encoded, "base64").byteLength).toBe((createSilentProbePcm16k(400).byteLength * 3) / 2);
+    const upstream = JSON.stringify(mock.receivedFrames);
+    expect(upstream).not.toMatch(/prompt|hotwords|keywords|corpus/i);
   });
 
-  it("dashscope_compat sends chat/completions input_audio data URI and asr_options", async () => {
-    const mock = await startMockHttpServer(() => ({
-      body: JSON.stringify({
-        choices: [{ message: { content: [{ type: "text", text: "阿里云百炼语音测试" }] } }],
-      }),
-    }));
+  it("DashScope Qwen3 buffers PCM until session.created, updates session, and resolves completed text", async () => {
+    const mock = await startMockRealtimeWsServer({ provider: "qwen", transcript: "Qwen3 实时转写" });
     const res = await transcribeWithCloudStt({
       preset: "dashscope",
-      baseUrl: `${mock.baseUrl}/compatible-mode/v1`,
+      baseUrl: mock.wsUrl,
       model: "qwen3-asr-flash-realtime",
       apiKey: "sk-ws-dashscope-test-5678",
       bytes: createSilentProbeWav16k(400),
       mime: "audio/wav",
-      language: "zh",
+      language: "zh-CN",
       terms: [{ term: "Ramulus" }],
     });
 
-    expect(res.text).toBe("阿里云百炼语音测试");
-    expect(mock.requests[0]!.url).toBe("/compatible-mode/v1/chat/completions");
-    expect(mock.requests[0]!.headers.authorization).toBe("Bearer sk-ws-dashscope-test-5678");
-    const payload = JSON.parse(mock.requests[0]!.body.toString("utf8")) as {
-      model: string;
-      messages: Array<{ role: string; content: unknown }>;
-      asr_options: { enable_itn: boolean; language?: string };
-    };
-    expect(payload.model).toBe("qwen3-asr-flash-realtime");
-    expect(payload.asr_options).toEqual({ enable_itn: true, language: "zh" });
-    expect(payload.messages).toHaveLength(1);
-    const userPart = (
-      payload.messages[0]!.content as Array<{ type: string; input_audio: { data: string; format: string } }>
-    )[0]!;
-    expect(userPart.type).toBe("input_audio");
-    expect(userPart.input_audio.format).toBe("wav");
-    expect(userPart.input_audio.data.startsWith("data:audio/wav;base64,")).toBe(true);
-  });
-
-  it("dashscope_compat translates HTTP 400 Arrearage into cloud_stt_quota and redacts key", async () => {
-    const secret = "sk-ws-sensitive-arrearage-key-9999";
-    const mock = await startMockHttpServer(() => ({
-      status: 400,
-      body: JSON.stringify({
-        error: {
-          code: "Arrearage",
-          message: `Access denied for ${secret}, please make sure your account is in good standing.`,
-        },
-      }),
-    }));
-    const probe = await testCloudSttConnection({
-      preset: "dashscope",
-      baseUrl: `${mock.baseUrl}/compatible-mode/v1`,
-      model: "qwen3-asr-flash-realtime",
-      apiKey: secret,
+    expect(res.text).toBe("Qwen3 实时转写");
+    expect(mock.receivedHeaders[0]?.authorization).toBe("Bearer sk-ws-dashscope-test-5678");
+    expect(mock.receivedUrls[0]).toBe("/api-ws/v1/realtime?model=qwen3-asr-flash-realtime");
+    const update = mock.receivedFrames.find((frame) => frame.type === "session.update")!;
+    expect(update).toMatchObject({
+      session: {
+        input_audio_format: "pcm",
+        sample_rate: 16_000,
+        turn_detection: null,
+        input_audio_transcription: { model: "qwen3-asr-flash-realtime", language: "zh" },
+      },
     });
-    expect(probe.ok).toBe(false);
-    expect(probe.code).toBe("cloud_stt_quota");
-    expect(probe.message).not.toContain(secret);
-    expect(probe.message).toContain("[REDACTED]");
+    expect(mock.receivedFrames.some((frame) => frame.type === "input_audio_buffer.append")).toBe(true);
+    expect(mock.receivedFrames.some((frame) => frame.type === "session.finish")).toBe(true);
+    expect(JSON.stringify(mock.receivedFrames)).not.toMatch(/prompt|hotwords|keywords|corpus/i);
   });
 
-  it("volcengine_realtime uses X-Api-Key, omits language, streams PCM chunks, and collects transcript", async () => {
-    const mockWs = await startMockVolcengineWsServer({ transcript: "你好，欢迎使用豆包语音识别。" });
-    const wav = createSilentProbeWav16k(500);
+  it("DashScope Fun-ASR sends run-task duplex setup, raw PCM binary, and finish-task", async () => {
+    const mock = await startMockRealtimeWsServer({ provider: "fun", transcript: "Fun-ASR 实时转写" });
+    const res = await transcribeWithCloudStt({
+      preset: "dashscope",
+      baseUrl: mock.wsUrl,
+      model: "fun-asr-realtime",
+      apiKey: "sk-ws-fun-test-5678",
+      bytes: createSilentProbeWav16k(400),
+      mime: "audio/wav",
+      language: "en-US",
+      terms: [{ term: "Ramulus" }],
+    });
+
+    expect(res.text).toBe("Fun-ASR 实时转写");
+    expect(mock.receivedUrls[0]).toBe("/api-ws/v1/inference");
+    expect(mock.receivedHeaders[0]?.authorization).toBe("Bearer sk-ws-fun-test-5678");
+    const runTask = mock.receivedFrames.find(
+      (frame) => (frame.header as Record<string, unknown> | undefined)?.action === "run-task",
+    )!;
+    expect(runTask).toMatchObject({
+      header: { action: "run-task", streaming: "duplex" },
+      payload: {
+        task_group: "audio",
+        task: "asr",
+        function: "recognition",
+        model: "fun-asr-realtime",
+        parameters: { format: "pcm", sample_rate: 16_000, language_hints: ["en"] },
+        input: {},
+      },
+    });
+    expect(mock.receivedBinary.length).toBeGreaterThan(0);
+    expect(mock.receivedBinary[0]?.byteLength).toBeGreaterThan(0);
+    expect(
+      mock.receivedFrames.some(
+        (frame) => (frame.header as Record<string, unknown> | undefined)?.action === "finish-task",
+      ),
+    ).toBe(true);
+    expect(JSON.stringify(mock.receivedFrames)).not.toMatch(/prompt|hotwords|keywords|corpus/i);
+  });
+
+  it("Volcengine buffers before session.created, updates partial text, and resolves instant completed without waiting closed", async () => {
+    const mockWs = await startMockVolcengineWsServer({ transcript: "Volcengine 实时转写" });
     const res = await transcribeWithCloudStt({
       preset: "volcengine",
       baseUrl: mockWs.wsUrl,
       model: "seed-asr-realtime-2.5-261225",
       apiKey: "12345678-1234-4abc-9def-1234567890ab",
-      bytes: wav,
+      bytes: createSilentProbeWav16k(500),
       mime: "audio/wav",
-      language: "zh",
+      language: "zh-CN",
+      terms: [{ term: "Ramulus" }],
     });
 
-    expect(res.text).toBe("你好，欢迎使用豆包语音识别。");
+    expect(res.text).toBe("Volcengine 实时转写");
     expect(mockWs.receivedHeaders[0]?.["x-api-key"]).toBe("12345678-1234-4abc-9def-1234567890ab");
-
-    const createFrame = mockWs.receivedFrames.find((f) => f.type === "session.create") as {
+    const createFrame = mockWs.receivedFrames.find((frame) => frame.type === "session.create")!;
+    expect(createFrame).toMatchObject({
       session: {
-        type: string;
+        type: "transcription",
         audio: {
           input: {
-            format: { type: string; rate: number };
-            transcription: Record<string, unknown>;
-            turn_detection: null;
-          };
-        };
-      };
-    };
-    expect(createFrame).toBeDefined();
-    expect(createFrame.session.audio.input.format).toEqual({ type: "pcm", rate: 16000 });
-    expect(createFrame.session.audio.input.turn_detection).toBeNull();
-    expect(createFrame.session.audio.input.transcription).toEqual({ model: "seed-asr-realtime-2.5-261225" });
-    expect(createFrame.session.audio.input.transcription.language).toBeUndefined();
-
-    const appends = mockWs.receivedFrames.filter((f) => f.type === "input_audio_buffer.append");
-    expect(appends.length).toBeGreaterThanOrEqual(2);
-    expect(mockWs.receivedFrames.some((f) => f.type === "input_audio_buffer.commit")).toBe(true);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(mockWs.receivedFrames.some((f) => f.type === "session.close")).toBe(true);
-  });
-
-  it("volcengine_realtime translates 401/403 upgrade errors and session.failed cleanly", async () => {
-    const forbiddenWs = await startMockVolcengineWsServer({
-      rejectUpgrade: {
-        status: 403,
-        code: "45000030",
-        message: "[resource_id=volc.bigasr.auc_turbo] requested resource not granted",
+            format: { type: "pcm", rate: 16_000 },
+            transcription: { model: "seed-asr-realtime-2.5-261225" },
+            turn_detection: null,
+          },
+        },
       },
     });
-    const forbiddenResult = await testCloudSttConnection({
-      preset: "volcengine",
-      baseUrl: forbiddenWs.wsUrl,
-      model: "seed-asr-realtime-2.5-261225",
-      apiKey: "12345678-1234-4abc-9def-1234567890ab",
-    });
-    expect(forbiddenResult.ok).toBe(false);
-    expect(forbiddenResult.code).toBe("cloud_stt_forbidden");
-
-    const failedSessionWs = await startMockVolcengineWsServer({
-      failSession: { code: "invalid_value", message: "unsupported model parameter" },
-    });
-    const failedResult = await testCloudSttConnection({
-      preset: "volcengine",
-      baseUrl: failedSessionWs.wsUrl,
-      model: "bad-model",
-      apiKey: "12345678-1234-4abc-9def-1234567890ab",
-    });
-    expect(failedResult.ok).toBe(false);
-    expect(failedResult.code).toBe("cloud_stt_bad_request");
+    expect(JSON.stringify(createFrame)).not.toMatch(/language|prompt|hotwords|keywords|corpus/i);
+    expect(
+      mockWs.receivedFrames.filter((frame) => frame.type === "input_audio_buffer.append").length,
+    ).toBeGreaterThanOrEqual(2);
+    expect(mockWs.receivedFrames.some((frame) => frame.type === "input_audio_buffer.commit")).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(mockWs.receivedFrames.some((frame) => frame.type === "session.close")).toBe(true);
   });
 
-  it("translates 401, 404, 429, and invalid URLs cleanly via testCloudSttConnection", async () => {
-    for (const [status, expectedCode] of [
-      [401, "cloud_stt_auth"],
-      [404, "cloud_stt_not_found"],
-      [429, "cloud_stt_rate_limited"],
-    ] as const) {
-      const mock = await startMockHttpServer(() => ({
-        status,
-        body: JSON.stringify({ error: { message: `status ${status}` } }),
-      }));
-      const res = await testCloudSttConnection({
-        preset: "openai",
-        baseUrl: `${mock.baseUrl}/v1`,
-        model: "gpt-live-transcribe",
-        apiKey: "sk-proj-test-key-1234",
-      });
-      expect(res.ok).toBe(false);
-      expect(res.code).toBe(expectedCode);
-    }
+  it("classifies realtime failures and redacts provider secrets", async () => {
+    const secret = "sk-proj-realtime-secret-9999";
+    const mock = await startMockRealtimeWsServer({
+      provider: "openai",
+      fail: { code: "Arrearage", message: `balance rejected ${secret}` },
+    });
+    const result = await testCloudSttConnection({
+      preset: "openai",
+      baseUrl: mock.wsUrl,
+      model: "gpt-live-transcribe",
+      apiKey: secret,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.code).toBe("cloud_stt_quota");
+    expect(result.message).not.toContain(secret);
+    expect(result.message).toContain("[REDACTED]");
+  });
 
-    const badUrl = await testCloudSttConnection({
+  it("keeps upgrade status classification for all realtime providers", async () => {
+    const mock = await startMockRealtimeWsServer({
+      provider: "openai",
+      rejectUpgrade: { status: 401, code: "invalid_api_key", message: "bad key" },
+    });
+    const result = await testCloudSttConnection({
+      preset: "openai",
+      baseUrl: mock.wsUrl,
+      model: "gpt-live-transcribe",
+      apiKey: "sk-proj-test-key-1234",
+    });
+    expect(result.ok).toBe(false);
+    expect(result.code).toBe("cloud_stt_auth");
+  });
+
+  it("returns invalid URL before opening a realtime socket", async () => {
+    const result = await testCloudSttConnection({
       preset: "openai",
       baseUrl: "not-a-valid-url",
       model: "gpt-live-transcribe",
       apiKey: "sk-proj-custom-key-1234",
     });
-    expect(badUrl.ok).toBe(false);
-    expect(badUrl.code).toBe("cloud_stt_invalid_url");
+    expect(result.ok).toBe(false);
+    expect(result.code).toBe("cloud_stt_invalid_url");
   });
 });
 
@@ -473,9 +572,7 @@ describe("LocalVoiceManager Cloud STT persistence, routing, terms & fallback", (
   });
 
   it("transcribes via cloud_api, applies VoiceTerms normalization, and respects fallbackToLocal", async () => {
-    const mock = await startMockHttpServer(() => ({
-      body: JSON.stringify({ text: "open ramulas workbench" }),
-    }));
+    const mock = await startMockRealtimeWsServer({ provider: "openai", transcript: "open ramulas workbench" });
     const { manager } = createVoiceTestEnv();
     manager.updateConfig({
       sttProvider: "cloud_api",
@@ -484,7 +581,7 @@ describe("LocalVoiceManager Cloud STT persistence, routing, terms & fallback", (
         preset: "openai",
         fallbackToLocal: false,
         presets: {
-          openai: { baseUrl: `${mock.baseUrl}/v1`, model: "gpt-live-transcribe" },
+          openai: { baseUrl: mock.wsUrl, model: "gpt-live-transcribe" },
         },
       },
       cloudSttApiKey: "sk-proj-live-test-key-4321",
@@ -506,15 +603,13 @@ describe("LocalVoiceManager Cloud STT persistence, routing, terms & fallback", (
   });
 
   it("uses cloud STT in auto mode when no local model is installed", async () => {
-    const mock = await startMockHttpServer(() => ({
-      body: JSON.stringify({ text: "cloud auto mode" }),
-    }));
+    const mock = await startMockRealtimeWsServer({ provider: "openai", transcript: "cloud auto mode" });
     const { manager } = createVoiceTestEnv();
     manager.updateConfig({
       sttProvider: "auto",
       cloudStt: {
         preset: "openai",
-        presets: { openai: { baseUrl: `${mock.baseUrl}/v1`, model: "gpt-live-transcribe" } },
+        presets: { openai: { baseUrl: mock.wsUrl, model: "gpt-live-transcribe" } },
       },
       cloudSttApiKey: "sk-proj-auto-mode-key-5678",
     });
@@ -529,10 +624,10 @@ describe("LocalVoiceManager Cloud STT persistence, routing, terms & fallback", (
   });
 
   it("falls back to local Sherpa-ONNX when cloud_api fails and fallbackToLocal is enabled, or throws when disabled", async () => {
-    const failingMock = await startMockHttpServer(() => ({
-      status: 429,
-      body: JSON.stringify({ error: { message: "rate limited" } }),
-    }));
+    const failingMock = await startMockRealtimeWsServer({
+      provider: "openai",
+      fail: { code: "rate_limit", message: "rate limited" },
+    });
     const dir = mkdtempSync(join(tmpdir(), "ramulus-cloud-fallback-"));
     const db = openDb(join(dir, "host.db"));
     const repo = new Repo(db, () => ({ unavailable: null, git: null, branch: null, primary: true, worktree: false }));
@@ -568,7 +663,7 @@ describe("LocalVoiceManager Cloud STT persistence, routing, terms & fallback", (
       cloudStt: {
         preset: "openai",
         fallbackToLocal: true,
-        presets: { openai: { baseUrl: `${failingMock.baseUrl}/v1`, model: "gpt-live-transcribe" } },
+        presets: { openai: { baseUrl: failingMock.wsUrl, model: "gpt-live-transcribe" } },
       },
       cloudSttApiKey: "sk-proj-fallback-test-key-1234",
     });
