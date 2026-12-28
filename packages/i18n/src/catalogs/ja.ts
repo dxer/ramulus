@@ -5383,7 +5383,7 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "ob.welcome.eyebrow": "ローカルファーストの Agent ワークベンチ",
   "ob.welcome.title": "Ramulus へようこそ",
   "ob.welcome.lead":
-    "ネイティブの Agent をひとつの穏やかで表現豊かなワークベンチに接続し、連携させましょう。プロジェクト、ファイル、実行状態はすべて信頼する Host 上に保たれます。",
+    "ひとつのワークベンチで複数の Agent を連携させましょう。プロジェクトとファイルは Host に残ります。",
   "ob.welcome.p1Title": "ネイティブ Agent をひとつの体験に",
   "ob.welcome.p1Desc":
     "Claude Code、Codex、OpenCode、Pi などを並べて実行し、承認や質問、プラン、差分をわかりやすく管理できます。",
@@ -5396,6 +5396,7 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "ob.welcome.start": "ガイドツアーを始める",
   "ob.welcome.fine": "全 5 ステップの簡単な案内です。いつでもスキップでき、左下から何度でも見直せます。",
   "ob.welcome.patHint": "パートナーをタップしてあいさつ",
+  "ob.welcome.accountHint": "サインインすると QR コードなしで端末を接続できます。アカウントがなくても続けられます。",
   "ob.atmo.title": "心地よく使える雰囲気を整える",
   "ob.atmo.lead":
     "言語、カラーパレット、ライト／ダーク外観はウィンドウ全体にすぐ反映され、あとから「設定 › 外観」でいつでも変更できます。",

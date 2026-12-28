@@ -5487,8 +5487,7 @@ export const es: Record<keyof typeof zhCN, string> = {
   "ob.platform.tablet": "Tablet · Paneles adaptables",
   "ob.welcome.eyebrow": "Workbench de agentes con prioridad local",
   "ob.welcome.title": "Te damos la bienvenida a Ramulus",
-  "ob.welcome.lead":
-    "Conecta y orquesta tus agentes nativos en un Workbench sereno y expresivo. Tus proyectos, archivos y estado de ejecución permanecen en el Host de tu confianza.",
+  "ob.welcome.lead": "Trabaja con tus agentes en un solo lugar. Tus proyectos y archivos se quedan en tu Host.",
   "ob.welcome.p1Title": "Agentes nativos, una experiencia unificada",
   "ob.welcome.p1Desc":
     "Ejecuta Claude Code, Codex, OpenCode, Pi y más en paralelo, con aprobaciones, preguntas, planes y diffs claros.",
@@ -5502,6 +5501,8 @@ export const es: Record<keyof typeof zhCN, string> = {
   "ob.welcome.fine":
     "Son 5 pasos rápidos; salta lo que quieras o vuelve a verlo desde la parte inferior izquierda cuando gustes.",
   "ob.welcome.patHint": "Toca a tu compañero para saludar",
+  "ob.welcome.accountHint":
+    "Inicia sesión para conectar dispositivos sin código QR. También puedes continuar sin cuenta.",
   "ob.atmo.title": "Elige un ambiente cómodo y natural",
   "ob.atmo.lead":
     "El idioma, la paleta de colores y el modo claro/oscuro se aplican al instante en toda la ventana y puedes ajustarlos luego en Ajustes › Apariencia.",

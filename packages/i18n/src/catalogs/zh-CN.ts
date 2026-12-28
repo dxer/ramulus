@@ -5605,8 +5605,7 @@ export const zhCN = {
 
   "ob.welcome.eyebrow": "本地优先的 Agent 工作台",
   "ob.welcome.title": "欢迎来到 Ramulus",
-  "ob.welcome.lead":
-    "在一个温润安静的工作台里，原生连接并编排你的 Agents。项目、文件与运行状态都留在你信任的 Host 上。",
+  "ob.welcome.lead": "在一个工作台里管理多个 Agent。项目和文件都留在你的 Host 上。",
   "ob.welcome.p1Title": "原生接入，统一协作",
   "ob.welcome.p1Desc": "Claude Code、Codex、OpenCode、Pi 等原生 Agent 同屏协同，审批、提问、计划与代码改动清晰可控。",
   "ob.welcome.p2Title": "项目留在本机，权限由你把关",
@@ -5616,6 +5615,7 @@ export const zhCN = {
   "ob.welcome.start": "开启引导之旅",
   "ob.welcome.fine": "共 5 步轻量配置，随时可跳过或从左下角重温。",
   "ob.welcome.patHint": "点一点伙伴打招呼",
+  "ob.welcome.accountHint": "登录后可免扫码连接其他设备。没有账号也能继续。",
 
   "ob.atmo.title": "选一种让你久看不累的氛围",
   "ob.atmo.lead": "语言、主题色板与明暗模式会立即应用到整个窗口，之后也能在「设置 › 外观」随时微调。",
