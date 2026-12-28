@@ -3,7 +3,8 @@
 // ChatGPT/Claude import, AES-256-GCM encrypted backup/restore, and approval riskView persistence.
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import type { Server } from "node:http";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serve } from "@hono/node-server";
@@ -27,6 +28,7 @@ import {
   VoiceTranscribeResult,
 } from "@ramulus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { WebSocketServer } from "ws";
 import { executeCommand } from "./application/commands.ts";
 import { createHost, type HostInstance, type HostOptions } from "./host.ts";
 import { createApp } from "./server.ts";
@@ -44,6 +46,38 @@ interface Harness {
 }
 
 const harnesses: Harness[] = [];
+const cleanupCallbacks: Array<() => Promise<void> | void> = [];
+
+async function startMockCloudSttServer() {
+  const server = createServer();
+  const wss = new WebSocketServer({ noServer: true });
+  const sockets = new Set<import("ws").WebSocket>();
+  server.on("upgrade", (request, socket, head) => {
+    wss.handleUpgrade(request, socket, head, (ws) => {
+      sockets.add(ws);
+      ws.on("close", () => sockets.delete(ws));
+      ws.on("message", (raw) => {
+        const message = JSON.parse(raw.toString("utf8")) as Record<string, unknown>;
+        if (message.type !== "input_audio_buffer.commit") return;
+        ws.send(
+          JSON.stringify({
+            type: "conversation.item.input_audio_transcription.completed",
+            transcript: "cloud transcript ok",
+          }),
+        );
+      });
+    });
+  });
+  await new Promise<void>((resolvePromise) => server.listen(0, "127.0.0.1", resolvePromise));
+  const port = (server.address() as AddressInfo).port;
+  const close = async () => {
+    for (const ws of sockets) ws.close();
+    await new Promise<void>((resolvePromise) => wss.close(() => resolvePromise()));
+    await new Promise<void>((resolvePromise) => server.close(() => resolvePromise()));
+  };
+  cleanupCallbacks.push(close);
+  return { baseUrl: `ws://127.0.0.1:${port}/v1` };
+}
 
 async function startHarness(opts: { hostOptions?: Partial<HostOptions>; now?: () => number } = {}): Promise<Harness> {
   const dir = mkdtempSync(join(tmpdir(), "ramulus-wave5-"));
@@ -103,6 +137,10 @@ afterEach(async () => {
   while (harnesses.length > 0) {
     const h = harnesses.pop();
     if (h) await h.close().catch(() => {});
+  }
+  while (cleanupCallbacks.length > 0) {
+    const cleanup = cleanupCallbacks.pop();
+    if (cleanup) await Promise.resolve(cleanup()).catch(() => {});
   }
 });
 
@@ -610,20 +648,8 @@ describe("Wave 5 Host Backend", () => {
   });
 
   it("serves Cloud STT config/test routes with no-store, read-only redaction, and v4 Accept downgrade", async () => {
-    const h = await startHarness({
-      hostOptions: {
-        voiceFetch: (async (url: string | URL | Request) => {
-          const target = typeof url === "string" ? url : url instanceof URL ? url.toString() : url.url;
-          if (target.endsWith("/audio/transcriptions")) {
-            return new Response(JSON.stringify({ text: "cloud transcript ok", language: "en" }), {
-              status: 200,
-              headers: { "content-type": "application/json" },
-            });
-          }
-          return new Response("not found", { status: 404 });
-        }) as typeof fetch,
-      },
-    });
+    const cloud = await startMockCloudSttServer();
+    const h = await startHarness();
     const v5Headers = { ...h.operator, accept: VOICE_ACCEPT_HEADER, "content-type": "application/json" };
     const v4Headers = { ...h.operator, accept: VOICE_VOCABULARY_ACCEPT, "content-type": "application/json" };
 
@@ -635,7 +661,7 @@ describe("Wave 5 Host Backend", () => {
         cloudStt: {
           preset: "openai",
           presets: {
-            openai: { baseUrl: "https://private-stt.internal/v1", model: "gpt-live-transcribe" },
+            openai: { baseUrl: cloud.baseUrl, model: "gpt-live-transcribe" },
           },
         },
         cloudSttApiKey: "pk-secret-route-key-8899",
@@ -654,7 +680,7 @@ describe("Wave 5 Host Backend", () => {
     expect(statusV5Json.config.sttProvider).toBe("cloud_api");
     expect(statusV5Json.cloudStt?.ready).toBe(true);
     expect(statusV5Json.cloudStt?.apiKeyHint).toBe("pk-…8899");
-    expect(statusV5Json.cloudStt?.effectiveBaseUrl).toBe("https://private-stt.internal/v1");
+    expect(statusV5Json.cloudStt?.effectiveBaseUrl).toBe(cloud.baseUrl);
 
     // Operator testCloudStt succeeds with no-store.
     const testRes = await fetch(h.origin + VoiceRoutes.testCloudStt, {

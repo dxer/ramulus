@@ -1,13 +1,20 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { KOKORO_EN_TTS_MODEL_ID, KOKORO_TTS_MODEL_ID, LOCAL_STT_MODELS, VoiceConfig } from "@ramulus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Repo } from "../storage/repo.ts";
+import { WebSocketServer } from "ws";
+import { SecretVault } from "../security/vault.ts";
+import { openDb } from "../storage/db.ts";
+import { Repo } from "../storage/repo.ts";
+import type { CloudSttRealtimeSession } from "./cloud-stt.ts";
 import { kokoroModelForSpeech, kokoroSpeechText } from "./kokoro.ts";
 import { resolveSherpaAsrThreads } from "./recognizer.ts";
 import * as sherpa from "./sherpa-worker.ts";
 import {
+  CloudRealtimeSessionStore,
   LocalVoiceManager,
   normalizeStoredVoiceConfig,
   type VoiceError,
@@ -23,6 +30,70 @@ function createFakeRepo(): Repo {
       kv.set(key, value);
     },
   } as unknown as Repo;
+}
+
+function fakeCloudSession(text = "") {
+  let latestText = text;
+  return {
+    open: vi.fn<CloudSttRealtimeSession["open"]>().mockResolvedValue(undefined),
+    pushPcm16k: vi.fn<CloudSttRealtimeSession["pushPcm16k"]>((pcm) => {
+      if (pcm.byteLength > 0) latestText = "partial";
+    }),
+    commit: vi.fn<CloudSttRealtimeSession["commit"]>().mockResolvedValue({
+      text: "final",
+      language: null,
+      durationMs: 1,
+      preset: "openai",
+      model: "gpt-live-transcribe",
+    }),
+    getLatestText: vi.fn<CloudSttRealtimeSession["getLatestText"]>(() => latestText),
+    close: vi.fn<CloudSttRealtimeSession["close"]>(),
+  } satisfies CloudSttRealtimeSession;
+}
+
+async function startMockCloudPreviewServer() {
+  const frames: Array<Record<string, unknown>> = [];
+  const sockets = new Set<import("ws").WebSocket>();
+  const server = createServer();
+  const wss = new WebSocketServer({ noServer: true });
+  let closedSockets = 0;
+  server.on("upgrade", (request, socket, head) => {
+    wss.handleUpgrade(request, socket, head, (ws) => {
+      sockets.add(ws);
+      ws.on("close", () => {
+        sockets.delete(ws);
+        closedSockets += 1;
+      });
+      ws.on("message", (raw) => {
+        const message = JSON.parse(raw.toString("utf8")) as Record<string, unknown>;
+        frames.push(message);
+        if (message.type === "input_audio_buffer.append") {
+          ws.send(JSON.stringify({ type: "conversation.item.input_audio_transcription.delta", delta: "ramulas " }));
+        } else if (message.type === "input_audio_buffer.commit") {
+          ws.send(
+            JSON.stringify({
+              type: "conversation.item.input_audio_transcription.completed",
+              transcript: "final ramulas",
+            }),
+          );
+        }
+      });
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as AddressInfo).port;
+  return {
+    baseUrl: `ws://127.0.0.1:${port}/v1`,
+    frames,
+    get closedSockets() {
+      return closedSockets;
+    },
+    async close() {
+      for (const ws of sockets) ws.close();
+      await new Promise<void>((resolve) => wss.close(() => resolve()));
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
 }
 
 describe("normalizeStoredVoiceConfig", () => {
@@ -528,5 +599,179 @@ describe("LocalVoiceManager remote-safe downloads & transcription", () => {
     expect(calls[1]?.file).toBe(fakeBin);
     expect(sherpaInputHeaderSubchunk1Size).toBe(16);
     await manager.close();
+  });
+});
+
+describe("CloudRealtimeSessionStore and Host Cloud preview", () => {
+  it("bounds sessions, sweeps idle entries, and tears down on discard/close", () => {
+    let now = 0;
+    const sessions: ReturnType<typeof fakeCloudSession>[] = [];
+    const store = new CloudRealtimeSessionStore({
+      maxSessions: 2,
+      idleTtlMs: 30_000,
+      now: () => now,
+      createSession: () => {
+        const session = fakeCloudSession();
+        sessions.push(session);
+        return session;
+      },
+    });
+    try {
+      store.open(CloudRealtimeSessionStore.key("owner-a", "session-a"), {
+        preset: "openai",
+        baseUrl: "ws://example.test",
+        model: "gpt-live-transcribe",
+        apiKey: "test-key",
+      });
+      now = 1_000;
+      store.open(CloudRealtimeSessionStore.key("owner-b", "session-b"), {
+        preset: "openai",
+        baseUrl: "ws://example.test",
+        model: "gpt-live-transcribe",
+        apiKey: "test-key",
+      });
+      expect(store.size).toBe(2);
+      expect(() =>
+        store.open(CloudRealtimeSessionStore.key("owner-c", "session-c"), {
+          preset: "openai",
+          baseUrl: "ws://example.test",
+          model: "gpt-live-transcribe",
+          apiKey: "test-key",
+        }),
+      ).toThrowError("Too many Cloud STT preview sessions");
+
+      now = 31_001;
+      expect(store.sweep()).toBe(2);
+      expect(store.size).toBe(0);
+      expect(sessions.every((session) => session.close.mock.calls.length === 1)).toBe(true);
+
+      const discarded = store.open(CloudRealtimeSessionStore.key("owner-d", "session-d"), {
+        preset: "openai",
+        baseUrl: "ws://example.test",
+        model: "gpt-live-transcribe",
+        apiKey: "test-key",
+      });
+      expect(store.discard("owner-d", "session-d")).toBe(true);
+      expect(discarded.close).toHaveBeenCalledOnce();
+      store.open(CloudRealtimeSessionStore.key("owner-e", "session-e"), {
+        preset: "openai",
+        baseUrl: "ws://example.test",
+        model: "gpt-live-transcribe",
+        apiKey: "test-key",
+      });
+      now = 61_002;
+      expect(store.get(CloudRealtimeSessionStore.key("owner-e", "session-e"))).toBeUndefined();
+    } finally {
+      store.close();
+    }
+    expect(store.size).toBe(0);
+  });
+
+  it("keeps one Cloud session per owner/session, normalizes interim and final text, and closes after commit", async () => {
+    const mock = await startMockCloudPreviewServer();
+    const dir = mkdtempSync(join(tmpdir(), "ramulus-cloud-preview-test-"));
+    const db = openDb(join(dir, "host.db"));
+    const repo = new Repo(db, () => ({ unavailable: null, git: null, branch: null, primary: true, worktree: false }));
+    const vault = new SecretVault(dir, "host-preview", repo, { ...process.env, RAMULUS_VAULT_KEYCHAIN: "off" });
+    const manager = new LocalVoiceManager({ repo, vault, modelsDir: join(dir, "models"), autoInstallRuntime: false });
+    const session = crypto.randomUUID();
+    const signal = new AbortController().signal;
+    try {
+      manager.updateConfig({
+        sttProvider: "cloud_api",
+        language: "en",
+        terms: [{ term: "Ramulus", aliases: ["ramulas"] }],
+        cloudStt: {
+          preset: "openai",
+          fallbackToLocal: false,
+          presets: { openai: { baseUrl: mock.baseUrl, model: "gpt-live-transcribe" } },
+        },
+        cloudSttApiKey: "sk-proj-preview-test-1234",
+      });
+
+      expect(
+        await manager.previewDictation(
+          "owner-a",
+          { session, index: 0, final: false, pcm: Buffer.alloc(32).toString("base64") },
+          signal,
+        ),
+      ).toBe("");
+      await vi.waitFor(() =>
+        expect(mock.frames.some((frame) => frame.type === "input_audio_buffer.append")).toBe(true),
+      );
+
+      expect(
+        await manager.previewDictation(
+          "owner-a",
+          { session, index: 1, final: false, pcm: Buffer.alloc(32).toString("base64") },
+          signal,
+        ),
+      ).toBe("Ramulus ");
+
+      await expect(
+        manager.previewDictation(
+          "owner-b",
+          { session, index: 1, final: false, pcm: Buffer.alloc(32).toString("base64") },
+          signal,
+        ),
+      ).rejects.toMatchObject({ code: "preview_expired" });
+
+      const final = await manager.previewDictation(
+        "owner-a",
+        { session, index: 2, final: true, pcm: Buffer.alloc(32).toString("base64") },
+        signal,
+      );
+      expect(final).toBe("final Ramulus");
+      expect(mock.frames.filter((frame) => frame.type === "input_audio_buffer.commit")).toHaveLength(1);
+      await vi.waitFor(() => expect(mock.closedSockets).toBe(1));
+    } finally {
+      await manager.close();
+      vault.close();
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+      await mock.close();
+    }
+  });
+
+  it("removes an in-flight Cloud session when the preview request aborts", async () => {
+    const mock = await startMockCloudPreviewServer();
+    const dir = mkdtempSync(join(tmpdir(), "ramulus-cloud-preview-abort-"));
+    const db = openDb(join(dir, "host.db"));
+    const repo = new Repo(db, () => ({ unavailable: null, git: null, branch: null, primary: true, worktree: false }));
+    const vault = new SecretVault(dir, "host-preview-abort", repo, { ...process.env, RAMULUS_VAULT_KEYCHAIN: "off" });
+    const manager = new LocalVoiceManager({ repo, vault, modelsDir: join(dir, "models"), autoInstallRuntime: false });
+    const controller = new AbortController();
+    const session = crypto.randomUUID();
+    try {
+      manager.updateConfig({
+        sttProvider: "cloud_api",
+        cloudStt: {
+          preset: "openai",
+          fallbackToLocal: false,
+          presets: { openai: { baseUrl: mock.baseUrl, model: "gpt-live-transcribe" } },
+        },
+        cloudSttApiKey: "sk-proj-preview-abort-1234",
+      });
+      await manager.previewDictation(
+        "owner-a",
+        { session, index: 0, final: false, pcm: Buffer.alloc(32).toString("base64") },
+        controller.signal,
+      );
+
+      const pending = manager.previewDictation(
+        "owner-a",
+        { session, index: 1, final: true, pcm: Buffer.alloc(32).toString("base64") },
+        controller.signal,
+      );
+      controller.abort();
+      await expect(pending).rejects.toMatchObject({ code: "aborted" });
+      await vi.waitFor(() => expect(mock.closedSockets).toBe(1));
+    } finally {
+      await manager.close();
+      vault.close();
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+      await mock.close();
+    }
   });
 });

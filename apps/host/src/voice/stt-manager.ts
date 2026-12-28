@@ -57,10 +57,12 @@ import { resolveExecutablesOnPath } from "../runtime/manager.ts";
 import type { Repo } from "../storage/repo.ts";
 import {
   CLOUD_STT_VAULT_NAMESPACE,
+  type CloudSttRealtimeSession,
   type CloudSttSecretsStore,
   cloudSttApiKeySecretName,
   cloudSttAppIdSecretName,
   maskCloudSttSecret,
+  openCloudSttRealtimeSession,
   testCloudSttConnection,
   transcribeWithCloudStt,
 } from "./cloud-stt.ts";
@@ -91,6 +93,8 @@ const execFileAsync = promisify(execFile);
 const VOICE_CONFIG_KV_KEY = "voice_config";
 const DEFAULT_TRANSCRIBE_TIMEOUT_MS = 120_000;
 const MAX_AUDIO_BYTES = 25 * 1024 * 1024; // 25 MiB
+const CLOUD_REALTIME_MAX_SESSIONS = 8;
+const CLOUD_REALTIME_IDLE_TTL_MS = 30_000;
 
 export { VoiceError } from "./recognizer.ts";
 export type VoiceExecFileFn = (
@@ -280,6 +284,114 @@ function directoryByteSize(dir: string): { hasOnnx: boolean; bytes: number } {
   return { hasOnnx, bytes };
 }
 
+export interface CloudRealtimeSessionStoreOptions {
+  maxSessions?: number;
+  idleTtlMs?: number;
+  now?: () => number;
+  createSession?: (options: Parameters<typeof openCloudSttRealtimeSession>[0]) => CloudSttRealtimeSession;
+}
+
+interface CloudRealtimeSessionEntry {
+  readonly session: CloudSttRealtimeSession;
+  lastUsedAt: number;
+}
+
+/**
+ * Keeps one upstream realtime socket per owner/session pair and bounds the
+ * number of sockets retained by a Host. Entries are intentionally ephemeral.
+ */
+export class CloudRealtimeSessionStore {
+  readonly #maxSessions: number;
+  readonly #idleTtlMs: number;
+  readonly #now: () => number;
+  readonly #createSession: (options: Parameters<typeof openCloudSttRealtimeSession>[0]) => CloudSttRealtimeSession;
+  readonly #entries = new Map<string, CloudRealtimeSessionEntry>();
+  readonly #sweeper: ReturnType<typeof setInterval>;
+
+  constructor(options: CloudRealtimeSessionStoreOptions = {}) {
+    this.#maxSessions = Math.max(1, Math.floor(options.maxSessions ?? CLOUD_REALTIME_MAX_SESSIONS));
+    this.#idleTtlMs = Math.max(1, options.idleTtlMs ?? CLOUD_REALTIME_IDLE_TTL_MS);
+    this.#now = options.now ?? (() => Date.now());
+    this.#createSession = options.createSession ?? openCloudSttRealtimeSession;
+    this.#sweeper = setInterval(() => this.sweep(), Math.min(this.#idleTtlMs, 5_000));
+    (this.#sweeper as unknown as { unref?: () => void }).unref?.();
+  }
+
+  static key(owner: string, session: string): string {
+    return JSON.stringify([owner, session]);
+  }
+
+  get size(): number {
+    return this.#entries.size;
+  }
+
+  get(key: string): CloudSttRealtimeSession | undefined {
+    const entry = this.#entries.get(key);
+    if (!entry) return undefined;
+    const now = this.#now();
+    if (now - entry.lastUsedAt >= this.#idleTtlMs) {
+      this.remove(key, entry.session);
+      return undefined;
+    }
+    entry.lastUsedAt = now;
+    return entry.session;
+  }
+
+  open(key: string, options: Parameters<typeof openCloudSttRealtimeSession>[0]): CloudSttRealtimeSession {
+    const existing = this.#entries.get(key);
+    if (existing) {
+      const now = this.#now();
+      if (now - existing.lastUsedAt < this.#idleTtlMs) {
+        existing.lastUsedAt = now;
+        return existing.session;
+      }
+      this.remove(key, existing.session);
+    }
+    this.sweep();
+    if (this.#entries.size >= this.#maxSessions) {
+      throw new VoiceError(
+        409,
+        "preview_capacity",
+        "Too many Cloud STT preview sessions are active. Finish or cancel another dictation first.",
+      );
+    }
+    const session = this.#createSession(options);
+    this.#entries.set(key, { session, lastUsedAt: this.#now() });
+    return session;
+  }
+
+  remove(key: string, expected?: CloudSttRealtimeSession): boolean {
+    const entry = this.#entries.get(key);
+    if (!entry || (expected && entry.session !== expected)) return false;
+    this.#entries.delete(key);
+    try {
+      entry.session.close();
+    } catch {
+      // Teardown is best effort and must not mask the request that caused it.
+    }
+    return true;
+  }
+
+  discard(owner: string, session: string): boolean {
+    return this.remove(CloudRealtimeSessionStore.key(owner, session));
+  }
+
+  sweep(now = this.#now()): number {
+    let removed = 0;
+    for (const [key, entry] of this.#entries) {
+      if (now - entry.lastUsedAt < this.#idleTtlMs) continue;
+      if (this.remove(key, entry.session)) removed += 1;
+    }
+    return removed;
+  }
+
+  close(): void {
+    clearInterval(this.#sweeper);
+    for (const [key, entry] of this.#entries) this.remove(key, entry.session);
+    this.#entries.clear();
+  }
+}
+
 const REALTIME_DASHSCOPE_URL = "wss://dashscope.aliyuncs.com/api-ws/v1";
 const REALTIME_OPENAI_URL = "wss://api.openai.com/v1/realtime?intent=transcription";
 
@@ -391,6 +503,7 @@ export class LocalVoiceManager {
   readonly #inFlight = new Map<string, Promise<LocalSttModelStatus>>();
   readonly #ttsInFlight = new Map<string, Promise<LocalTtsModelStatus>>();
   readonly #onlineWorker = new SherpaWorker();
+  readonly #cloudRealtimeSessions: CloudRealtimeSessionStore;
   readonly #normalizeDictation = createDictationMatcher();
   readonly #asrWorker = new SherpaWorker();
   readonly #ttsWorker = new SherpaWorker();
@@ -401,6 +514,7 @@ export class LocalVoiceManager {
   readonly #qwenLifetime = new AbortController();
 
   async close(): Promise<void> {
+    this.#cloudRealtimeSessions.close();
     this.#qwenLifetime.abort();
     await Promise.allSettled([
       this.#asrWorker.close(),
@@ -447,6 +561,8 @@ export class LocalVoiceManager {
       (spec) => spec.kind !== "qwen_mlx" || supportsMlx,
     );
     this.#autoInstallRuntime = options.autoInstallRuntime ?? true;
+    this.#now = options.now ?? (() => Date.now());
+    this.#cloudRealtimeSessions = new CloudRealtimeSessionStore({ now: this.#now });
     this.#sherpa = new SherpaRuntimeManager({
       runtimeRoot: join(this.#modelsDir, "_runtime"),
       getEnv: this.#getEnv,
@@ -456,7 +572,6 @@ export class LocalVoiceManager {
       extractArchiveFn: this.#extractArchiveFn,
       ...(options.loadOnlineAddonFn ? { loadOnlineAddonFn: options.loadOnlineAddonFn } : {}),
     });
-    this.#now = options.now ?? (() => Date.now());
     this.#prepareSelectedQwen(this.getConfig());
   }
 
@@ -1431,12 +1546,69 @@ export class LocalVoiceManager {
     return model.modelKind === "x_asr" ? this.#onlineWorker : this.#asrWorker;
   }
 
+  async #previewCloudDictation(
+    owner: string,
+    chunk: DictationChunk,
+    signal: AbortSignal,
+    config: VoiceConfig,
+  ): Promise<string> {
+    const key = CloudRealtimeSessionStore.key(owner, chunk.session);
+    const resolved = this.#resolveCloudSttSettings(config);
+    const language = (config.language ?? "auto").trim();
+    let session: CloudSttRealtimeSession | undefined;
+    const onAbort = () => {
+      if (session) this.#cloudRealtimeSessions.remove(key, session);
+    };
+
+    if (signal.aborted) {
+      throw new VoiceError(409, "aborted", "Cloud STT request was aborted.");
+    }
+    signal.addEventListener("abort", onAbort, { once: true });
+    try {
+      if (chunk.index === 0) {
+        session = this.#cloudRealtimeSessions.open(key, {
+          preset: resolved.preset,
+          baseUrl: resolved.baseUrl,
+          model: resolved.model,
+          apiKey: resolved.apiKey,
+          appId: resolved.appId || null,
+          language,
+          now: this.#now,
+        });
+        await session.open();
+      } else {
+        session = this.#cloudRealtimeSessions.get(key);
+        if (!session) throw new VoiceError(409, "preview_expired", "Preview session unavailable");
+      }
+
+      if (signal.aborted) throw new VoiceError(409, "aborted", "Cloud STT request was aborted.");
+      session.pushPcm16k(Buffer.from(chunk.pcm, "base64"));
+      if (!chunk.final) return this.#normalizeDictation(session.getLatestText(), config.terms);
+
+      const result = await session.commit();
+      return this.#normalizeDictation(result.text, config.terms);
+    } catch (error) {
+      if (session) this.#cloudRealtimeSessions.remove(key, session);
+      throw error;
+    } finally {
+      signal.removeEventListener("abort", onAbort);
+      if (chunk.final && session) this.#cloudRealtimeSessions.remove(key, session);
+    }
+  }
+
   async previewDictation(owner: string, chunk: DictationChunk, signal: AbortSignal) {
-    const worker = this.#workerOptions(this.#sherpa.resolveAsrBinary()?.path ?? null);
-    const model = this.#findSpec("x-asr-160ms");
     const config = this.getConfig();
     const length = Buffer.byteLength(chunk.pcm, "base64");
     if (length % 2 || (!length && !chunk.final)) throw new VoiceError(400, "invalid_pcm", "Expected mono 16 kHz PCM16");
+
+    const activeSpec = this.#activeStt(config);
+    const cloudStatus = this.#buildCloudSttStatus(config);
+    const useCloudRealtime =
+      cloudStatus.ready && (config.sttProvider === "cloud_api" || (config.sttProvider === "auto" && !activeSpec));
+    if (useCloudRealtime) return this.#previewCloudDictation(owner, chunk, signal, config);
+
+    const worker = this.#workerOptions(this.#sherpa.resolveAsrBinary()?.path ?? null);
+    const model = this.#findSpec("x-asr-160ms");
     if (
       !worker ||
       !this.#onlineWorker.available ||
@@ -1455,6 +1627,7 @@ export class LocalVoiceManager {
   }
 
   discardPreview(owner: string, session: string): void {
+    this.#cloudRealtimeSessions.discard(owner, session);
     this.#onlineWorker.discardPreview(JSON.stringify([owner, session]));
   }
 
