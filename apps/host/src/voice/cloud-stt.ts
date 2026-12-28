@@ -6,8 +6,8 @@ import {
   type CloudSttPresetId,
   type CloudSttProtocol,
   type CloudSttTestResult,
-  type VoiceTerm,
   getCloudSttPreset,
+  type VoiceTerm,
 } from "@ramulus/core";
 import { type RawData, WebSocket } from "ws";
 import { VoiceError } from "./recognizer.ts";

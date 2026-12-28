@@ -797,8 +797,7 @@ export function VoiceSettingsPage({
     config.language === "en" ? "en" : config.language === "zh" ? "zh" : locale.startsWith("en") ? "en" : "zh";
   const activeCloudPreset = getCloudSttPreset(config.cloudStt.preset);
   const cloudSupportsLanguage = activeCloudPreset.supportsLanguage;
-  const localSupportsLanguage =
-    activeSttModel?.id === "sensevoice-small-int8" || config.sttProvider === "os_dictation";
+  const localSupportsLanguage = activeSttModel?.id === "sensevoice-small-int8" || config.sttProvider === "os_dictation";
 
   const renderLanguageRow = (englishBiasNote: boolean) => (
     <Row
@@ -1503,7 +1502,9 @@ export function VoiceSettingsPage({
                         : undefined
                     }
                     summary={t("voice.ttsLocalModels")}
-                    trailing={<span className="voice-disc-count num">{`${installedTtsCount}/${ttsModels.length}`}</span>}
+                    trailing={
+                      <span className="voice-disc-count num">{`${installedTtsCount}/${ttsModels.length}`}</span>
+                    }
                   >
                     <div className="voice-models-list">
                       {ttsModels.map((model, index) => {

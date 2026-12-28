@@ -8405,7 +8405,8 @@ export const en: Record<keyof typeof zhCN, string> = {
   "voice.cloud.regionCn": "Mainland China",
   "voice.cloud.regionIntl": "Singapore / International",
   "voice.cloud.fallbackToLocal": "Fall back to local model on failure",
-  "voice.cloud.fallbackToLocalSub": "Automatically switch to the local offline model when the external service is unavailable.",
+  "voice.cloud.fallbackToLocalSub":
+    "Automatically switch to the local offline model when the external service is unavailable.",
   "voice.cloud.providerSheetSub": "Select a provider to configure its API key, endpoint, and model.",
   "voice.cloud.restoreAddress": "Restore default address",
   "voice.cloud.savedKey": "Saved key",

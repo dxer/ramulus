@@ -366,7 +366,7 @@ export function normalizeStoredVoiceConfig(raw: unknown): VoiceConfig {
     const fieldCandidate = VoiceConfig.safeParse({ ...defaults, [key]: value });
     if (!fieldCandidate.success) continue;
     const candidate = fieldCandidate.data as unknown as Record<string, unknown>;
-    if (Object.prototype.hasOwnProperty.call(candidate, key)) preserved[key] = candidate[key];
+    if (Object.hasOwn(candidate, key)) preserved[key] = candidate[key];
   }
   return VoiceConfig.parse(preserved);
 }

@@ -300,7 +300,6 @@ export function VoiceCloudSttPanel({
     const cnPresets = CLOUD_STT_PRESETS.filter((item) => item.cnDirect);
     const globalPresets = CLOUD_STT_PRESETS.filter((item) => !item.cnDirect);
     const toMenuItem = (item: CloudSttPresetDef): MenuItem => {
-      const isConfigured = Boolean(cloudStatus?.configuredPresets.includes(item.id));
       return {
         label: presetName(t, item),
         checked: item.id === activePreset.id,
@@ -361,19 +360,17 @@ export function VoiceCloudSttPanel({
 
   const configModal = configOpen ? (
     <div
+      ref={dialogRef}
       className="veil centered voice-config-veil"
+      role="dialog"
+      aria-modal="true"
+      aria-label={detailDisplayName}
+      tabIndex={-1}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) handleDone();
       }}
     >
-      <div
-        ref={dialogRef}
-        className="dlg voice-config-dlg"
-        role="dialog"
-        aria-modal="true"
-        aria-label={detailDisplayName}
-        tabIndex={-1}
-      >
+      <div className="dlg voice-config-dlg">
         <header className="dlg-h voice-dlg-h">
           <div className="voice-dlg-head-copy">
             <h3 className="ell">{detailDisplayName}</h3>
@@ -511,7 +508,6 @@ export function VoiceCloudSttPanel({
                 </div>
               )}
             </div>
-
             {/* Base URL */}
             <div className="voice-dlg-field" data-setting="voice.cloudBaseUrl" tabIndex={-1}>
               <div className="voice-sheet-field-head">
@@ -551,7 +547,6 @@ export function VoiceCloudSttPanel({
                 }}
               />
             </div>
-
           </div>
 
           {cloudTestDiag ? (
@@ -684,10 +679,7 @@ export function VoiceCloudSttPanel({
           aria-checked={cloudConfig.fallbackToLocal}
           disabled={disabled}
           onClick={() => {
-            void onPatch(
-              { cloudStt: { fallbackToLocal: !cloudConfig.fallbackToLocal } },
-              "cloudStt.fallbackToLocal",
-            );
+            void onPatch({ cloudStt: { fallbackToLocal: !cloudConfig.fallbackToLocal } }, "cloudStt.fallbackToLocal");
           }}
         />
       </Row>
