@@ -158,6 +158,25 @@ test("rerunning the selector reads only the previous attempt, even after the loo
   assert.deepEqual(paths, ["runs/7/attempts/2", "runs/7/attempts/2/jobs?per_page=100"]);
 });
 
+test("a partial rerun keeps the capacity signal for a job carried over without a runner ID", () => {
+  const carried = {
+    ...cancelled,
+    run_attempt: 2,
+    runner_id: null,
+    runner_name: null,
+    created_at: new Date(now).toISOString(),
+  };
+  const retry = (jobs) =>
+    chooseMacosRunner((path) => (path.includes("jobs") ? { jobs } : run), { repository, runId: "7", attempt: 3, now })
+      .runner;
+  assert.equal(retry([carried]), "macos-15-intel");
+  assert.equal(retry([{ ...carried, run_attempt: 1 }]), "macos-15");
+  assert.equal(retry([{ ...carried, created_at: old }]), "macos-15");
+  assert.equal(retry([{ ...carried, runner_id: undefined }]), "macos-15");
+  assert.equal(retry([{ ...carried, steps: [{ name: "Checkout" }] }]), "macos-15");
+  assert.equal(retry([{ ...carried, runner_name: "GitHub Actions" }]), "macos-15");
+});
+
 test("all macOS checks retain a single required hosted job unless explicitly routed by a manual dispatch", () => {
   const workflow = (name) => readFileSync(new URL(`../../.github/workflows/${name}.yml`, import.meta.url), "utf8");
   for (const [name, target] of [

@@ -24,10 +24,13 @@ function sharesHostedPools(run) {
 // A cancelled workflow may have been stopped by its author or superseded by a push.
 // Only consider failed runs with a completed, unassigned job and no executed steps.
 function unassigned(job) {
+  // On a partial rerun GitHub can copy a cancelled job with a null runner ID.
+  // Its original completion time precedes the creation of the copy.
+  const carried = job.run_attempt > 1 && Date.parse(job.completed_at) < Date.parse(job.created_at);
   return (
     job.status === "completed" &&
     job.conclusion === "cancelled" &&
-    job.runner_id === 0 &&
+    (job.runner_id === 0 || (job.runner_id === null && carried)) &&
     !job.runner_name &&
     Array.isArray(job.steps) &&
     job.steps.length === 0 &&
