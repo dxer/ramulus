@@ -24,7 +24,7 @@ Nightly Host 随包提供的同源 Web 和 `nightly.ramulus.app` 单独构建的
 
 支持两种自动启动模式：
 - **同源 Host 模式**：由 Host 直接托管（`/` 或 `/pair#<code>`）时，通过同源 HTTP/SSE 连接该 Host。
-- **零安装远程 Relay 模式**：由 `@ramulus/relay` 托管（`<meta name="ramulus-web-mode" content="remote">`）、使用 `VITE_RAMULUS_WEB_MODE=remote` 构建或经通用邀请链接（`/invite#<payload>`）打开时，在浏览器内挂载 `createHostDirectoryStore` + `defaultRouteFetch`（`@ramulus/relay-transport`），无需安装 Tailscale 或原生手机 App 即可经由局域网、Tailscale 或 Relay 端到端加密通信。尚未配对时，入口页提供 PWA 安装、账号登录、电脑上的 npm 启动命令、设备配对、桌面下载与演示。演示按需加载样例数据，仅保存在内存。
+- **零安装远程 Relay 模式**：由 `@ramulus/relay` 托管（`<meta name="ramulus-web-mode" content="remote">`）、使用 `VITE_RAMULUS_WEB_MODE=remote` 构建或经通用邀请链接（`/invite#<payload>`）打开时，在浏览器内挂载 `createHostDirectoryStore` + `defaultRouteFetch`（`@ramulus/relay-transport`），无需安装 Tailscale 或原生手机 App 即可经由局域网、Tailscale 或 Relay 端到端加密通信。尚未配对时，网页版和已安装的 PWA 会在首屏展示伙伴和可选的 GitHub、Google、邮箱登录方式。不登录也能配对电脑或体验示例项目。页面还提供桌面端下载，在电脑上显示 npm 启动命令，在支持安装的浏览器中显示 PWA 安装入口。演示按需加载样例数据，仅保存在内存。
 
 在 ramulus.app 中打开“设置 → 我的 Host”，选择已配对的电脑，进入“维护 Host”。目标 Host 检查自己的发布渠道。刷新网页应用和切换 Host 版本相互独立。旧版本需要先在目标电脑升级一次。[开启权限和恢复操作](../../docs/zh-CN/architecture/host-continuity.md#web-维护-host)
 

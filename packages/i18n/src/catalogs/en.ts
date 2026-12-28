@@ -5518,8 +5518,7 @@ export const en: Record<keyof typeof zhCN, string> = {
 
   "ob.welcome.eyebrow": "Local-first Agent Workbench",
   "ob.welcome.title": "Welcome to Ramulus",
-  "ob.welcome.lead":
-    "Connect and orchestrate your native Agents in one calm, expressive workbench. Projects, files, and execution state stay on the Host you trust.",
+  "ob.welcome.lead": "Work with your Agents in one place. Your projects and files stay on your Host.",
   "ob.welcome.p1Title": "Native Agents, unified craft",
   "ob.welcome.p1Desc":
     "Run Claude Code, Codex, OpenCode, Pi, and more side by side—with clear approvals, questions, plans, and diffs.",
@@ -5532,6 +5531,7 @@ export const en: Record<keyof typeof zhCN, string> = {
   "ob.welcome.start": "Begin guided tour",
   "ob.welcome.fine": "5 quick steps—skip anything or replay anytime from the bottom-left.",
   "ob.welcome.patHint": "Tap your companion to say hi",
+  "ob.welcome.accountHint": "Sign in to connect without a QR code. You can continue without an account.",
 
   "ob.atmo.title": "Set an atmosphere that feels effortless",
   "ob.atmo.lead":
@@ -12602,6 +12602,7 @@ export const en: Record<keyof typeof zhCN, string> = {
   "conn.cachedFreshness": "Cached view · synced {age} · drafts & answers stay queued",
   "remoteStart.heroTitle": "Welcome to Ramulus",
   "remoteStart.heroBody": "Connect your computer to chat with your Agents.",
+  "remoteStart.accountHint": "Sign in to skip the QR code, or pair your computer without an account.",
   "remoteStart.pairComputer": "Pair a computer",
   "remoteStart.runHere": "Run on this computer",
   "remoteStart.npmGuide": "npm + PWA guide",

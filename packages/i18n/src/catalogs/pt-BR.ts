@@ -5468,8 +5468,7 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "ob.platform.tablet": "Tablet · Painéis adaptativos",
   "ob.welcome.eyebrow": "Bancada de Agentes local-first",
   "ob.welcome.title": "Boas-vindas ao Ramulus",
-  "ob.welcome.lead":
-    "Conecte e orquestre seus Agentes nativos em uma Bancada calma e expressiva. Projetos, arquivos e estado de execução permanecem no Host em que você confia.",
+  "ob.welcome.lead": "Trabalhe com seus Agentes em um só lugar. Seus projetos e arquivos ficam no seu Host.",
   "ob.welcome.p1Title": "Agentes nativos, fluxo unificado",
   "ob.welcome.p1Desc":
     "Execute Claude Code, Codex, OpenCode, Pi e outros lado a lado — com aprovações, perguntas, planos e diffs claros.",
@@ -5483,6 +5482,8 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "ob.welcome.fine":
     "5 etapas rápidas — pule o que quiser ou assista novamente a qualquer momento no canto inferior esquerdo.",
   "ob.welcome.patHint": "Toque no seu parceiro para dizer oi",
+  "ob.welcome.accountHint":
+    "Entre para conectar dispositivos sem usar um código QR. Você também pode continuar sem uma conta.",
   "ob.atmo.title": "Escolha uma atmosfera confortável para trabalhar",
   "ob.atmo.lead":
     "Idioma, paleta de cores e aparência clara/escura são aplicados imediatamente em toda a janela e continuam editáveis em Configurações › Aparência.",
@@ -12531,6 +12532,8 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "conn.cachedFreshness": "Visualização em cache · sincronizado {age} · entradas ficam na fila",
   "remoteStart.heroTitle": "Boas-vindas ao Ramulus",
   "remoteStart.heroBody": "Conecte seu computador para conversar com seus Agents por aqui.",
+  "remoteStart.accountHint":
+    "Entre para pular a leitura do QR Code. Você também pode parear seu computador sem uma conta.",
   "remoteStart.pairComputer": "Parear um computador",
   "remoteStart.runHere": "Executar neste computador",
   "remoteStart.npmGuide": "Guia de npm e PWA",

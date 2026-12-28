@@ -5333,8 +5333,7 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "ob.platform.tablet": "태블릿 · 적응형 시트",
   "ob.welcome.eyebrow": "로컬 우선 Agent 워크벤치",
   "ob.welcome.title": "Ramulus에 오신 것을 환영합니다",
-  "ob.welcome.lead":
-    "하나의 차분하고 직관적인 워크벤치에서 네이티브 Agent를 연결하고 조율하세요. 프로젝트, 파일, 실행 상태는 모두 신뢰할 수 있는 Host에 그대로 유지됩니다.",
+  "ob.welcome.lead": "한곳에서 여러 Agent와 함께 작업하세요. 프로젝트와 파일은 Host에 그대로 남습니다.",
   "ob.welcome.p1Title": "네이티브 Agent, 하나의 정교한 경험",
   "ob.welcome.p1Desc":
     "Claude Code, Codex, OpenCode, Pi 등을 나란히 실행하세요. 승인, 질문, 계획, 변경 사항 비교까지 한눈에 관리할 수 있습니다.",
@@ -5347,6 +5346,7 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "ob.welcome.start": "둘러보기 시작",
   "ob.welcome.fine": "간단한 5단계입니다. 언제든 건너뛰거나 왼쪽 아래에서 다시 볼 수 있습니다.",
   "ob.welcome.patHint": "파트너를 눌러 인사해 보세요",
+  "ob.welcome.accountHint": "로그인하면 QR 코드 없이 기기를 연결할 수 있어요. 계정 없이도 계속할 수 있어요.",
   "ob.atmo.title": "편안하게 몰입할 수 있는 분위기 설정",
   "ob.atmo.lead":
     "언어, 색상 팔레트, 라이트/다크 모드는 창 전체에 즉시 적용되며 설정 › 모양에서 언제든 변경할 수 있습니다.",
@@ -12184,6 +12184,7 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "conn.cachedFreshness": "캐시 보기 · {age} 동기화됨 · 입력과 승인은 자동 보관",
   "remoteStart.heroTitle": "Ramulus에 오신 것을 환영합니다",
   "remoteStart.heroBody": "컴퓨터를 연결하고 여기서 Agent와 대화하세요.",
+  "remoteStart.accountHint": "로그인하면 QR 코드를 스캔할 필요가 없어요. 계정 없이도 컴퓨터를 페어링할 수 있어요.",
   "remoteStart.pairComputer": "컴퓨터 연결",
   "remoteStart.runHere": "이 컴퓨터에서 실행",
   "remoteStart.npmGuide": "npm 및 PWA 가이드",
