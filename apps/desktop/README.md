@@ -35,7 +35,13 @@ The main process keeps named login windows, POST targets and script-created blan
 
 Site decisions live in private per-profile files under `browser-permissions/`. File access asks for the requested path each time. Standard upload fields and file drop targets use Chromium’s native handling. Downloads use Electron’s save dialog. Only the main process holds download paths, retry URLs and native handles. The manager keeps recent transfers for the current run. Clearing records leaves downloaded files on disk.
 
+Browser tabs, offscreen pages and their service workers share the Desktop app icon. These profiles omit the web `setAppBadge` and `clearAppBadge` methods so a page cannot change the Dock count. Site notification permissions work independently.
+
 ### Desktop integration
+
+The [AI account center](../../docs/en/product/ai-account-center.md) uses the trusted renderer bridge `magpieApp` on macOS. It accepts only `check` and `open`. The main process discovers the registered application and verifies its signed bundle identifier and developer team on each request. Only `open` launches the verified application. No renderer URL, file path or account data goes to the application. A missing installation or verification failure leaves manual recovery available.
+
+Diagnostics export masks email addresses, common token assignments and recognized JSON fields for account identity, prompts, messages, attachments, file contents and tool output. It drops any partial first line when reading a log tail. Review the archive before sharing it. Third-party logs may contain private information in other formats.
 
 **Settings → Appearance → Ambient backdrop** offers Mica on Windows 11 22H2 and later. Windows draws it from the desktop wallpaper and can substitute a solid color. Switching to another backdrop or setting both translucency controls to zero restores the opaque window background and releases Mica. Linux uses the built-in backdrops and local photos independently of the window manager. Solid remains the default on both platforms.
 
@@ -162,6 +168,8 @@ Packaged Nightly builds identify themselves from their `-nightly.N` version and 
 On Apple Silicon, Desktop running through Rosetta selects the ARM64 package, matching `electron-updater`’s `MacUpdater` filter. The downloaded archive is checked against both manifest SHA-256 and SHA-512 digests and its signature before installation, then checked again before quit and install.
 
 On macOS run `node apps/desktop/scripts/smoke-nightly-mac-update.mjs <reference.app> <manifest.json> <update.zip>` with a trusted signed Nightly app, the target manifest and its ZIP for this Mac. The test runs the production verifier in an isolated Electron process and checks cleanup of the extracted `app.asar`. It leaves the reference installation untouched.
+
+If the previous build opens during installation, it exits before starting a window when the pending attempt matches that build and the native installer is still running. Desktop checks the bundle’s ShipIt job on macOS and the versioned NSIS installer in the current Windows session for up to five minutes after handoff. A missing or unresponsive installer check allows normal startup. A later launch of the exact target build can correct an earlier failure and checks Host health again.
 
 Before installing an update, Desktop writes a private local attempt record with source and target version, full source SHAs, channel, architecture, and both validated package digests. At the next startup it records `success`, `unchanged`, `unexpected`, or `unknown` after comparing the running identity with the attempt. It also records managed Host health after startup recovery. An unsuccessful result appears in the update notice with a manual **Retry** action and source comparison link. Scheduled checks do not repeat a failed installation; the user can check again, download and retry. Nightly release summaries marked `[important]` receive the important update treatment. The production attempt validator and classifier lives in `src/main/update-install.ts`. Focused checks are `pnpm --filter @ramulus/desktop test src/main/updater.test.ts src/main/preferences.test.ts src/main/nightly-updates.test.ts --maxWorkers=1` and `pnpm --filter @ramulus/workbench-ui test src/shell/UpdateNotice.test.tsx --maxWorkers=1`.
 

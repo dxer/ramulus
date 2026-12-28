@@ -10,6 +10,7 @@ import {
 } from "@ramulus/core";
 import { createI18n } from "@ramulus/i18n";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { Profiler } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HostProvider } from "../host.tsx";
 import { I18nProvider } from "../i18n.tsx";
@@ -919,6 +920,7 @@ function mountRecorder(
   studio: ReturnType<typeof vi.fn>,
   studioCamera = vi.fn(),
   studioCameraChunks?: ReturnType<typeof vi.fn>,
+  onCommit?: () => void,
 ) {
   const state = { agents: [], workspaces: [{ id: "w", name: "Demo" }] };
   const confirm = vi.fn(async () => false);
@@ -945,7 +947,13 @@ function mountRecorder(
     <I18nProvider i18n={i18n}>
       <HostProvider store={api.host}>
         <ShellContext.Provider value={api}>
-          <Outlet />
+          {onCommit ? (
+            <Profiler id="recorder" onRender={onCommit}>
+              <Outlet />
+            </Profiler>
+          ) : (
+            <Outlet />
+          )}
         </ShellContext.Provider>
       </HostProvider>
     </I18nProvider>,
@@ -953,6 +961,76 @@ function mountRecorder(
   act(() => openStudioDialog(api, "w", null));
   return { api, confirm, listTargets };
 }
+
+async function openImport() {
+  const capabilities = { recording: false };
+  const studio = vi.fn(async (_workspace: string, input: StudioRequest) => ({
+    projects: input.action === "import" ? [project] : [],
+    capabilities,
+  }));
+  const { api } = mountRecorder(studio);
+  const upload = vi.fn(async (_workspace: string, file: File) => ({
+    id: file.name,
+    kind: file.type === "video/mp4" ? "video" : "audio",
+    name: file.name,
+    size: file.size,
+    path: file.name === "Garden tour.mp4" ? "assets/opaque123.mp4" : "assets/second",
+    referencedBy: 0,
+  }));
+  Object.assign(api.host.client, {
+    studioImportAsset: upload,
+    studioDeleteAsset: vi.fn(async () => {}),
+    createFileStreamTicket: vi.fn(async () => ({ url: "blob:source" })),
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Import video" }));
+  const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
+  await waitFor(() => expect(button("Add files").disabled).toBe(false));
+  const choose = (...files: File[]) =>
+    fireEvent.change(document.querySelector(".vs-assets input")!, { target: { files } });
+  const video = new File(["sample"], "Garden tour.mp4", { type: "video/mp4" });
+  return { studio, button, video, choose };
+}
+
+it("selects one uploaded video and submits its display name separately from the Host path", async () => {
+  const { video, button, choose, studio } = await openImport();
+  expect(button("Open editor").disabled).toBe(true);
+  choose(video);
+  await waitFor(() => expect(button(video.name).getAttribute("aria-pressed")).toBe("true"));
+  expect(screen.getByPlaceholderText("Garden tour")).toBeTruthy();
+  expect(screen.getAllByText(video.name)).toHaveLength(1);
+  expect(button("Browse workspace for Screen video").getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByDisplayValue("assets/opaque123.mp4")).toBeNull();
+  fireEvent.click(button("Clear Screen video"));
+  expect(button("Open editor").disabled).toBe(true);
+  fireEvent.click(button(video.name));
+  fireEvent.click(button("Open editor"));
+  await waitFor(() =>
+    expect(studio).toHaveBeenCalledWith("w", {
+      action: "import",
+      title: "Garden tour",
+      screen: "assets/opaque123.mp4",
+    }),
+  );
+});
+
+it("leaves batch imports unassigned, clears deleted selections and keeps the user's edits during upload", async () => {
+  const { button, video, choose, studio } = await openImport();
+  const audio = new File(["speech"], "Voice.wav", { type: "audio/wav" });
+  choose(video, audio);
+  await waitFor(() => expect(button(video.name).getAttribute("aria-pressed")).toBe("false"));
+  expect(button("Open editor").disabled).toBe(true);
+  fireEvent.click(button(video.name));
+  fireEvent.click(button("Remove from Studio library · Garden tour.mp4"));
+  await waitFor(() => expect(button("Open editor").disabled).toBe(true));
+  fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Custom title" } });
+  choose(video);
+  fireEvent.change(screen.getByRole("textbox", { name: "Screen video" }), { target: { value: "local.mov" } });
+  await waitFor(() => expect(button(video.name).getAttribute("aria-pressed")).toBe("false"));
+  fireEvent.click(button("Open editor"));
+  await waitFor(() =>
+    expect(studio).toHaveBeenCalledWith("w", { action: "import", title: "Custom title", screen: "local.mov" }),
+  );
+});
 
 it("refreshes the shelf on return without opening a capture started in another client", async () => {
   const other: StudioProject = { ...project, id: "other", title: "Other capture", status: "paused" };
@@ -1100,8 +1178,8 @@ it("honors a stop pressed during a slow marker exactly once", async () => {
   expect(studio).toHaveBeenLastCalledWith("w", { action: "stop", id: "p", autoEdit: true });
 });
 
-it.each(["saved", "failed", "replaced", "paused"])(
-  "applies one deferred toolbar pause only to the original recording after a %s marker",
+it.each(["saved", "failed", "replaced", "paused", "early"])(
+  "applies a deferred toolbar pause once on the original recording (marker %s)",
   async (outcome) => {
     let settle = () => {};
     const marker = new Promise<void>((resolve) => {
@@ -1119,12 +1197,24 @@ it.each(["saved", "failed", "replaced", "paused"])(
         capabilities: { captureOperations: true },
       };
     });
-    mountRecorder(studio);
-    await screen.findByRole("button", { name: "Stop and edit" });
-    act(() => {
+    const queuePause = () => {
       for (const action of ["mark", "pause", "pause"])
         window.dispatchEvent(new CustomEvent("ramulus:studio-control", { detail: { id: "p", action } }));
-    });
+    };
+    if (outcome === "early") {
+      // Dispatch as soon as the recorder commits, before its idle effect runs.
+      let sent = false;
+      mountRecorder(studio, undefined, undefined, () => {
+        if (sent || !screen.queryByRole("button", { name: "Stop and edit" })) return;
+        sent = true;
+        queuePause();
+      });
+      await waitFor(() => expect(studio).toHaveBeenCalledTimes(2));
+    } else {
+      mountRecorder(studio);
+      await screen.findByRole("button", { name: "Stop and edit" });
+      act(queuePause);
+    }
     expect(studio).toHaveBeenCalledTimes(2);
     await act(async () => {
       settle();
