@@ -12624,6 +12624,7 @@ export const es: Record<keyof typeof zhCN, string> = {
   "conn.cachedFreshness": "Vista en caché · sincronizado {age} · tus entradas quedan en cola",
   "remoteStart.heroTitle": "Te damos la bienvenida a Ramulus",
   "remoteStart.heroBody": "Conecta tu ordenador para hablar con tus Agents desde aquí.",
+  "remoteStart.accountHint": "Inicia sesión para omitir el código QR. También puedes vincular tu ordenador sin cuenta.",
   "remoteStart.pairComputer": "Vincular un ordenador",
   "remoteStart.runHere": "Ejecutar en este ordenador",
   "remoteStart.npmGuide": "Guía de npm y PWA",

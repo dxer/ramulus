@@ -12171,6 +12171,7 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "conn.cachedFreshness": "캐시 보기 · {age} 동기화됨 · 입력과 승인은 자동 보관",
   "remoteStart.heroTitle": "Ramulus에 오신 것을 환영합니다",
   "remoteStart.heroBody": "컴퓨터를 연결하고 여기서 Agent와 대화하세요.",
+  "remoteStart.accountHint": "로그인하면 QR 코드를 스캔할 필요가 없어요. 계정 없이도 컴퓨터를 페어링할 수 있어요.",
   "remoteStart.pairComputer": "컴퓨터 연결",
   "remoteStart.runHere": "이 컴퓨터에서 실행",
   "remoteStart.npmGuide": "npm 및 PWA 가이드",

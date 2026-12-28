@@ -12366,6 +12366,8 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "conn.cachedFreshness": "キャッシュ表示中 · {age}に同期 · 入力は自動で待機",
   "remoteStart.heroTitle": "Ramulus へようこそ",
   "remoteStart.heroBody": "パソコンを接続して、ここから Agent とやり取りできます。",
+  "remoteStart.accountHint":
+    "サインインすると QR コードの読み取りが不要です。アカウントがなくてもパソコンをペアリングできます。",
   "remoteStart.pairComputer": "パソコンをペアリング",
   "remoteStart.runHere": "このパソコンで実行",
   "remoteStart.npmGuide": "npm と PWA のガイド",

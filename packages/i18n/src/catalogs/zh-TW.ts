@@ -11757,6 +11757,7 @@ export const zhTW: Record<keyof typeof zhCN, string> = {
   "conn.cachedFreshness": "快取檢視中 · 上次同步 {age} · 輸入與核准將自動暫存",
   "remoteStart.heroTitle": "歡迎使用 Ramulus",
   "remoteStart.heroBody": "連上你的電腦，隨時與 Agent 對話。",
+  "remoteStart.accountHint": "登入後可免掃碼連線。不登入也能直接配對電腦。",
   "remoteStart.pairComputer": "配對電腦",
   "remoteStart.runHere": "在這台電腦上執行",
   "remoteStart.npmGuide": "npm 與 PWA 指南",

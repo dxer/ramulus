@@ -338,7 +338,7 @@ describe("streamlined full-window onboarding", () => {
       const tour = await screen.findByRole("dialog", { name: "Ramulus 新手引导" });
       const mascot = within(tour).getByRole("button", { name: "点一点伙伴打招呼" });
       fireEvent.click(mascot);
-      expect(tour.querySelector('.ob-welcome-mascot [role="status"]')?.textContent).toBeTruthy();
+      expect(tour.querySelector('.welcome-mascot [role="status"]')?.textContent).toBeTruthy();
       await waitFor(() => expect(mascot.querySelector(".companion-avatar.is-patted")).toBeTruthy());
       expect(tour.dataset.step).toBe("welcome");
       expect(command.mock.calls.some(([kind]) => kind.startsWith("companion."))).toBe(false);
@@ -463,7 +463,7 @@ describe("streamlined full-window onboarding", () => {
       act(() => setCloudHostStatusSnapshot(bound));
       expect(tour.getByText("Taylor")).toBeTruthy();
       expect(tour.getByText("PRO")).toBeTruthy();
-      const avatar = document.querySelector<HTMLImageElement>(".ob-welcome-account img");
+      const avatar = document.querySelector<HTMLImageElement>(".welcome-account img");
       expect(avatar?.getAttribute("src")).toBe(bound.user.avatarUrl);
       expect(avatar?.getAttribute("referrerpolicy")).toBe("no-referrer");
       fireEvent.error(avatar!);

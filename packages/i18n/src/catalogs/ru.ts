@@ -12382,6 +12382,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "conn.cachedFreshness": "Просмотр кэша · синхронизировано {age} · ввод сохраняется в очереди",
   "remoteStart.heroTitle": "Добро пожаловать в Ramulus",
   "remoteStart.heroBody": "Подключите компьютер, чтобы общаться с Agent с этого устройства.",
+  "remoteStart.accountHint": "Войдите, чтобы не сканировать QR-код. Подключить компьютер можно и без аккаунта.",
   "remoteStart.pairComputer": "Подключить компьютер",
   "remoteStart.runHere": "Запустить на этом компьютере",
   "remoteStart.npmGuide": "Руководство по npm и PWA",

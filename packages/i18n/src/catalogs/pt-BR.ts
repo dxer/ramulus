@@ -12518,6 +12518,8 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "conn.cachedFreshness": "Visualização em cache · sincronizado {age} · entradas ficam na fila",
   "remoteStart.heroTitle": "Boas-vindas ao Ramulus",
   "remoteStart.heroBody": "Conecte seu computador para conversar com seus Agents por aqui.",
+  "remoteStart.accountHint":
+    "Entre para pular a leitura do QR Code. Você também pode parear seu computador sem uma conta.",
   "remoteStart.pairComputer": "Parear um computador",
   "remoteStart.runHere": "Executar neste computador",
   "remoteStart.npmGuide": "Guia de npm e PWA",

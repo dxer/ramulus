@@ -12353,6 +12353,7 @@ export const zhCN = {
   "conn.cachedFreshness": "缓存浏览中 · 上次同步 {age} · 输入与审批将自动暂存",
   "remoteStart.heroTitle": "欢迎使用 Ramulus",
   "remoteStart.heroBody": "连接你的电脑，随时与 Agent 对话。",
+  "remoteStart.accountHint": "登录后可免扫码连接。不登录也能直接配对电脑。",
   "remoteStart.pairComputer": "配对电脑",
   "remoteStart.runHere": "在这台电脑上运行",
   "remoteStart.npmGuide": "npm 与 PWA 指南",

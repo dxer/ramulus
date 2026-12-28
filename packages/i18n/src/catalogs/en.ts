@@ -12589,6 +12589,7 @@ export const en: Record<keyof typeof zhCN, string> = {
   "conn.cachedFreshness": "Cached view · synced {age} · drafts & answers stay queued",
   "remoteStart.heroTitle": "Welcome to Ramulus",
   "remoteStart.heroBody": "Connect your computer to chat with your Agents.",
+  "remoteStart.accountHint": "Sign in to skip the QR code, or pair your computer without an account.",
   "remoteStart.pairComputer": "Pair a computer",
   "remoteStart.runHere": "Run on this computer",
   "remoteStart.npmGuide": "npm + PWA guide",

@@ -6,7 +6,6 @@ import { type HostSourceSummary, newCommandId } from "@ramulus/client";
 import { COMPANION_SPECIES, defaultPersonaForSpecies, getCompanionSpecies } from "@ramulus/companion";
 import {
   type CapabilityRoutingSettings,
-  type CloudOAuthProvider,
   type CloudUser,
   type CompanionAppearance,
   DEFAULT_LIBRARY_SETTINGS,
@@ -53,12 +52,6 @@ import { openAuthWizard } from "../settings/agents/AuthWizard.tsx";
 import { statusChip } from "../settings/agents/readiness.ts";
 import { canManageAgentAuth } from "../settings/agents/use-agent-software.ts";
 import { useWebStepUpStatus } from "../settings/agents/use-step-up.ts";
-import {
-  GitHubMark,
-  GoogleMark,
-  openCloudSignInDialog,
-  startCloudOAuthProvider,
-} from "../settings/host/CloudSignInDialog.tsx";
 import { HostNetworkGuide, PairHostFlow } from "../settings/host/HostConnections.tsx";
 import { HostQrCameraViewfinder, useHostQrCamera } from "../settings/host/HostQrCamera.tsx";
 import { useCssZoom, useFormTier, useShell, useViewport } from "../shell/context.ts";
@@ -116,6 +109,8 @@ import {
   TypographyPreviewArt,
   WelcomeHeroArt,
 } from "./OnboardingArt.tsx";
+import { WelcomeMascot } from "./WelcomeMascot.tsx";
+import { WelcomeSignIn } from "./WelcomeSignIn.tsx";
 
 type StepId = "welcome" | "connect" | "look" | "typography" | "layout" | "ready";
 
@@ -1272,100 +1267,18 @@ function OnboardingAccountIdentity({ user }: { user: CloudUser }) {
   );
 }
 
-function WelcomeMascot({ appearance }: { appearance: CompanionAppearance }) {
-  const t = useT();
-  const locale = useLocale();
-  const { pat, patted, patTier, bubble } = usePatReaction(appearance.speciesId, locale);
-  return (
-    <div className="ob-welcome-mascot">
-      <button type="button" aria-label={t("ob.welcome.patHint")} title={t("ob.welcome.patHint")} onClick={pat}>
-        <CompanionAvatar appearance={appearance} size={184} motion="hero" glow patted={patted} patTier={patTier} />
-      </button>
-      <span role="status">{bubble}</span>
-    </div>
-  );
-}
-
-const WELCOME_OAUTH_PROVIDERS = [
-  { id: "github", name: "GitHub", label: "cloudAccount.continueGithub", Mark: GitHubMark },
-  { id: "google", name: "Google", label: "cloudAccount.continueGoogle", Mark: GoogleMark },
-] as const;
-
-function WelcomeSignIn({ controlPlaneUrl }: { controlPlaneUrl: string | null | undefined }) {
-  const api = useShell();
-  const t = useT();
-  const hintId = useId();
-  const [pending, setPending] = useState<CloudOAuthProvider | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const signIn = async (provider: CloudOAuthProvider) => {
-    setPending(provider);
-    setError(null);
-    try {
-      await startCloudOAuthProvider(api, provider, { controlPlaneUrl });
-    } catch (err) {
-      setError(formatUserError(err, t));
-    } finally {
-      setPending(null);
-    }
-  };
-
-  return (
-    <>
-      <fieldset className="ob-welcome-providers" aria-describedby={hintId} disabled={pending !== null}>
-        <legend>
-          {t("cloudAccount.signInCta")}
-          <span className="tag">{t("cloudAccount.optionalBadge")}</span>
-        </legend>
-        {WELCOME_OAUTH_PROVIDERS.map(({ id, name, label, Mark }) => (
-          <button
-            key={id}
-            type="button"
-            className="btn"
-            aria-label={t(label)}
-            aria-busy={pending === id}
-            onClick={() => void signIn(id)}
-          >
-            {pending === id ? <span className="spin" aria-hidden="true" /> : <Mark size={16} />}
-            {name}
-          </button>
-        ))}
-        <button
-          type="button"
-          className="btn"
-          aria-label={t("cloudAccount.continueEmail")}
-          aria-haspopup="dialog"
-          onClick={() => {
-            setError(null);
-            openCloudSignInDialog(api, { emailOnly: true });
-          }}
-        >
-          <Icon name="at" cls="sm" />
-          {t("cloudAccount.emailShort")}
-        </button>
-      </fieldset>
-      <span id={hintId}>{t("ob.welcome.accountHint")}</span>
-      {error ? (
-        <div className="notice err" role="alert">
-          {error}
-        </div>
-      ) : null}
-    </>
-  );
-}
-
 function WelcomeAccount() {
+  const t = useT();
   const account = useCloudAccountState();
   if (account.hostStatus?.enabled === false) return null;
   const user = activeCloudUser(account);
 
+  if (!user) {
+    return <WelcomeSignIn controlPlaneUrl={account.hostStatus?.controlPlaneUrl} hint={t("ob.welcome.accountHint")} />;
+  }
   return (
-    <div className="ob-welcome-account">
-      {user ? (
-        <OnboardingAccountIdentity user={user} />
-      ) : (
-        <WelcomeSignIn controlPlaneUrl={account.hostStatus?.controlPlaneUrl} />
-      )}
+    <div className="welcome-account">
+      <OnboardingAccountIdentity user={user} />
     </div>
   );
 }
