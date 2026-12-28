@@ -4932,6 +4932,11 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "computer.dest.subtitle":
     "Connectez-vous aux machines distantes appairées ou aux écrans locaux en immersion sans distraction.",
   "computer.dest.pairDevice": "Appairer un ordinateur",
+  "computer.dest.hostsOnline": "Hôtes en ligne",
+  "computer.dest.noDisplay":
+    "Aucune session de bureau disponible. Démarrez l’hôte depuis un bureau local ou configurez un bureau virtuel.",
+  "computer.dest.autostartDisabled":
+    "Le démarrage automatique est désactivé. Lancez Computer sur l’hôte ou réactivez le démarrage automatique.",
   "computer.dest.devices": "Appareils",
   "computer.dest.liveSessions": "Bureaux actifs",
   "computer.dest.myDevices": "Mes ordinateurs",
@@ -4978,6 +4983,7 @@ export const fr: Record<keyof typeof zhCN, string> = {
     "Le moteur d’exécution Ramulus Computer n’est pas installé ou n’est pas pris en charge sur ce Host.",
   "computer.dest.startService": "Démarrer le service",
   "computer.dest.startingService": "Démarrage…",
+  "computer.dest.serviceStartingBody": "Le service de bureau démarre. Cette vue se mettra à jour automatiquement.",
   "computer.dest.recheckService": "Revérifier",
   "computer.dest.handoffBadge": "Action requise",
   "computer.scale.title": "Mise à l’échelle de l’affichage",
@@ -5117,6 +5123,10 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "computer.wizard.fgOnly": "Premier plan requis",
   "computer.wizard.currentSpace": "Espace actuel",
   "computer.wizard.shareLive": "Partager",
+  "computer.wizard.liveGuideInViewer":
+    "En temps réel, le modèle voit cet écran. En mode standard, il reçoit une capture par question. Les repères apparaissent uniquement dans la vue en direct de Ramulus.",
+  "computer.wizard.liveGuideWithoutAnnotations":
+    "En temps réel, le modèle voit cet écran. En mode standard, il reçoit une capture par question. Les annotations à l’écran sont indisponibles. L’agent vous guidera oralement.",
   "computer.wizard.liveGuideHint":
     "Live partage la vue avec le modèle. Codex ou Pi reçoit les changements et les résultats des actions pendant la tâche. Vous gardez la main.",
   "computer.wizard.liveActHint":

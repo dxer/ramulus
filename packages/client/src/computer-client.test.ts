@@ -72,6 +72,33 @@ function makeMediaPacket(seq: number, epoch: number): Uint8Array<ArrayBuffer> {
 }
 
 describe("ComputerClient REST & stream negotiation", () => {
+  it("preserves Linux startup blockers and accepts older Hosts without them", async () => {
+    const unavailable = {
+      ready: false,
+      status: "unavailable",
+      version: null,
+      message: null,
+      connected: false,
+      platform: "linux",
+      arch: "arm64",
+      encoders: [],
+      capabilities: { pointerShape: false, backgroundInput: false },
+      activeSessions: 0,
+    };
+    const client = createComputerClient({
+      baseUrl: "http://127.0.0.1:4317",
+      request: async (path) =>
+        Response.json(path === ComputerRoutes.status ? unavailable : { ...unavailable, startupBlocker: "no-display" }),
+    });
+    expect((await client.status()).startupBlocker).toBeUndefined();
+    expect((await client.status(undefined, { fresh: true })).startupBlocker).toBe("no-display");
+    const pending = createComputerClient({
+      baseUrl: "http://127.0.0.1:4317",
+      request: async () => Response.json({ ...unavailable, starting: true }),
+    });
+    expect((await pending.status()).starting).toBe(true);
+  });
+
   it("covers REST endpoints: targets, sessions, lease, inspect, act, batch, script, wait, handoff, record, settings", async () => {
     const calls: { url: string; method: string; body?: unknown }[] = [];
     const client = createComputerClient({
@@ -532,6 +559,50 @@ describe("ComputerClient REST & stream negotiation", () => {
       { type: "cursor.hit_test", reqId: 1, nx: 0.5, ny: 0.5, geometryEpoch: 4 },
     ]);
     conn.close();
+  });
+
+  it("orders viewer opt-ins per HTTP stream and skips Hosts without a viewer ID", async () => {
+    const viewerId = "63bf3910-ea24-484e-bae3-0484cb8723e0";
+    const controls: ComputerControlEnvelope[] = [];
+    let release!: () => void;
+    const first = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const client = createComputerClient({
+      baseUrl: "https://ramulus-host.invalid",
+      request: async (path, init) => {
+        if (path.endsWith("/stream-http")) {
+          return new Response(new ReadableStream(), {
+            headers: path.includes("legacy") ? {} : { "x-ramulus-viewer-id": viewerId },
+          });
+        }
+        const envelope = JSON.parse(String(init?.body));
+        if (envelope.type === "overlay.viewer") {
+          controls.push(envelope);
+          if (controls.length === 1) await first;
+        }
+        return Response.json({ ok: true });
+      },
+    });
+    const transport = vi.fn();
+    const open = (id: string) =>
+      client.connectStream(id, { onFrame: vi.fn(), onTransportChange: transport }, { transportLock: "relay_abr" });
+    const conn = open("current");
+    const legacy = open("legacy");
+    await vi.waitFor(() => expect(transport).toHaveBeenCalledTimes(2));
+    const show = { type: "overlay.viewer" as const, active: true, geometryEpoch: 1 };
+    const hide = { ...show, active: false };
+    await legacy.sendControl(show);
+    const pending = [conn.sendControl(show), conn.sendControl(hide)];
+    await vi.waitFor(() => expect(controls).toEqual([{ ...show, viewerId }]));
+    release();
+    await Promise.all(pending);
+    expect(controls).toEqual([
+      { ...show, viewerId },
+      { ...hide, viewerId },
+    ]);
+    conn.close();
+    legacy.close();
   });
 
   it("cancels a stalled HTTP reader at the read deadline", async () => {

@@ -445,6 +445,14 @@ When a capture is superseded or the shared window moves during a read, Standard 
 
 Computer sessions bind to existing targets. The Host never allocates a screen, moves a window on session open, or restores an unavailable target onto another display. See [target selection and upgrades](../../docs/en/architecture/computer-control.md#target-selection-and-upgrades).
 
+An unavailable Linux Computer can report `startupBlocker` when Host-managed startup is off. A connected driver takes precedence. Reconnecting still honors the startup setting. A newly launched Linux driver can report `starting: true` while it is alive and waiting to bind its socket, for up to 45 seconds. Input remains unavailable until the IPC handshake succeeds.
+
+Browser status refreshes executable discovery without launching a browser. After a headless launch fails, the Host reports that backend unavailable until a successful retry or a change in executable path. An available Desktop bridge remains usable.
+
+The standalone Linux package can also serve the authenticated `desktop_bridge` transport through Firefox WebDriver BiDi. The launcher checks an isolated browser before announcing the endpoint. Firefox uses a separate process per active Ramulus profile. Closing the final session releases it. See [Linux Browser setup](../../scripts/npm/host/README.md) for detection and opt-out settings.
+
+When a driver reports `liveAnnotations: false`, the Host advertises `viewerAnnotations` if its media broker supports it. A Live operator opts in for the specific stream and geometry. Guide messages are transient and go only to those viewers. A send without a matching viewer fails. Realtime connections without either display option retain spoken guidance. Older drivers that omit `liveAnnotations` keep their existing receipt handling.
+
 Computer Live sends an explicit `displayId: null` when a native window frame has no display anchor. On macOS the Host reuses the driver’s permission check before capture and Live startup. Missing screen access returns `computer_permissions_required`. Only an older driver that lacks the frame method uses the compatibility capture path. A rejected capture does not trigger another screenshot request.
 
 For an action or annotation that specifies an observed frame, the Host checks the sequence, target geometry and 15-second lifetime before dispatch. After a stale-frame rejection, recheck the target and obtain a current frame. The Host consumes these checks before invoking native accessibility tools.

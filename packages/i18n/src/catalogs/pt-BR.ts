@@ -4882,6 +4882,11 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "computer.dest.title": "Computadores",
   "computer.dest.subtitle": "Conecte-se a máquinas remotas pareadas ou telas locais com imersão sem distrações.",
   "computer.dest.pairDevice": "Parear computador",
+  "computer.dest.hostsOnline": "Hosts online",
+  "computer.dest.noDisplay":
+    "Nenhuma sessão de desktop disponível. Inicie o host em um desktop local ou configure um desktop virtual.",
+  "computer.dest.autostartDisabled":
+    "A inicialização automática está desativada. Inicie o Computer no host ou reative a inicialização automática.",
   "computer.dest.devices": "Dispositivos",
   "computer.dest.liveSessions": "Áreas de trabalho ativas",
   "computer.dest.myDevices": "Meus computadores",
@@ -4926,6 +4931,8 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
     "O runtime do Ramulus Computer não está instalado ou não é compatível com este Host.",
   "computer.dest.startService": "Iniciar serviço",
   "computer.dest.startingService": "Iniciando…",
+  "computer.dest.serviceStartingBody":
+    "O serviço de área de trabalho está iniciando. Esta tela será atualizada automaticamente.",
   "computer.dest.recheckService": "Verificar novamente",
   "computer.dest.handoffBadge": "Precisa de você",
   "computer.scale.title": "Escala da tela",
@@ -5063,6 +5070,10 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "computer.wizard.fgOnly": "Somente em primeiro plano",
   "computer.wizard.currentSpace": "Espaço atual",
   "computer.wizard.shareLive": "Compartilhar",
+  "computer.wizard.liveGuideInViewer":
+    "Em tempo real, o modelo vê esta tela. O modo padrão envia uma captura por pergunta. As marcações aparecem apenas na visualização ao vivo do Ramulus.",
+  "computer.wizard.liveGuideWithoutAnnotations":
+    "Em tempo real, o modelo vê esta tela. O modo padrão envia uma captura por pergunta. Como as anotações na tela estão indisponíveis, o agente orienta você com palavras.",
   "computer.wizard.liveGuideHint":
     "O Live compartilha a tela com o modelo. Durante a tarefa, Codex ou Pi recebe as mudanças e os resultados das ações. Você controla o computador.",
   "computer.wizard.liveActHint":

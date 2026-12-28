@@ -2,6 +2,10 @@
 
 [简体中文](README.zh-CN.md)
 
+`ComputerStatus.startupBlocker` is optional. A Linux Host can report `no-display` or `disabled` while Computer is unavailable. Older Hosts omit the field and keep the existing reconnect behavior. The optional `ComputerStatus.starting` flag lets clients recheck a pending launch without requesting another start.
+
+The Live viewer subscribes to guides with `overlay.viewer` after presenting a frame. On HTTP streams the SDK uses the Host's `x-ramulus-viewer-id` response header to bind each subscription to that stream. Visibility changes are sent in order. Closing the stream retires its subscription. Earlier Hosts that omit the header receive no subscription requests.
+
 The optional `HostClient.nativeDevices` API lists devices, retrieves binary frames and bounded logs, and submits a typed operation. Recover an interrupted submission through `result` with the original instance and command ID. Do not automatically retry input. Passing the previous screen Blob for the same device lets the Host answer with 204 for an unchanged frame. The client tracks digests by weak reference and reuses the supplied Blob. Enable Simulator input only for `simulatorInput: "axe"`. Send taps and swipes with the displayed frame’s original pixel dimensions. Leave conversion to the Host.
 
 `HostClient.getNativeCliTools` requests a typed `NativeCliReport` for the current operator. Callers can distinguish an unavailable method or older Host (404) from an access restriction (403).

@@ -1740,7 +1740,7 @@ export function createApp(
       if (allowOrigin !== undefined) c.header("access-control-allow-origin", allowOrigin);
       c.header(
         "access-control-expose-headers",
-        "x-ramulus-instance-id, x-ramulus-attachment-id, x-ramulus-host-id, x-ramulus-data-epoch, x-ramulus-seq, x-ramulus-tts-provider, x-ramulus-tts-voice, x-ramulus-mime, x-ramulus-variant, x-ramulus-relay-lite, x-ramulus-relay-metered, x-ramulus-initial-proof, server-timing, accept-ranges, content-range, content-length, etag",
+        "x-ramulus-instance-id, x-ramulus-attachment-id, x-ramulus-host-id, x-ramulus-data-epoch, x-ramulus-seq, x-ramulus-tts-provider, x-ramulus-tts-voice, x-ramulus-mime, x-ramulus-variant, x-ramulus-relay-lite, x-ramulus-relay-metered, x-ramulus-viewer-id, x-ramulus-initial-proof, server-timing, accept-ranges, content-range, content-length, etag",
       );
     }
     c.header("x-ramulus-host-id", host.hostId);

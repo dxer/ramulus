@@ -4640,6 +4640,9 @@ export const zhTW: Record<keyof typeof zhCN, string> = {
   "computer.dest.title": "電腦",
   "computer.dest.subtitle": "連線至已配對的遠端電腦或本機顯示器，享受無干擾的沉浸式桌面體驗。",
   "computer.dest.pairDevice": "配對電腦",
+  "computer.dest.hostsOnline": "主機在線",
+  "computer.dest.noDisplay": "主機沒有可用的桌面工作階段。請從本機圖形桌面啟動主機，或設定虛擬桌面。",
+  "computer.dest.autostartDisabled": "已關閉自動啟動。請在主機上啟動 Computer 服務，或重新開啟自動啟動。",
   "computer.dest.devices": "裝置",
   "computer.dest.liveSessions": "進行中桌面",
   "computer.dest.myDevices": "我的電腦",
@@ -4679,6 +4682,7 @@ export const zhTW: Record<keyof typeof zhCN, string> = {
   "computer.dest.serviceNotInstalledBody": "此 Host 尚未安裝或不支援 Ramulus Computer 執行環境。",
   "computer.dest.startService": "啟動服務",
   "computer.dest.startingService": "正在啟動…",
+  "computer.dest.serviceStartingBody": "桌面服務正在啟動，連線成功後會自動更新。",
   "computer.dest.recheckService": "重新檢查",
   "computer.dest.handoffBadge": "待接手",
   "computer.scale.title": "畫面縮放",
@@ -4805,6 +4809,10 @@ export const zhTW: Record<keyof typeof zhCN, string> = {
   "computer.wizard.fgOnly": "僅限前景輸入",
   "computer.wizard.currentSpace": "目前桌面空間",
   "computer.wizard.shareLive": "共享",
+  "computer.wizard.liveGuideInViewer":
+    "即時模式會向模型分享畫面，標準模式只在提問時傳送截圖。引導標記只會顯示在 Ramulus 的即時畫面中。",
+  "computer.wizard.liveGuideWithoutAnnotations":
+    "即時模式會向模型分享畫面，標準模式只在提問時傳送截圖。目前桌面不支援螢幕標註，助手會用語言引導你操作。",
   "computer.wizard.liveGuideHint":
     "即時模式會向模型分享畫面。執行任務時，Codex 或 Pi 會收到畫面變化和操作結果。助理標示，由你操作。",
   "computer.wizard.liveActHint":

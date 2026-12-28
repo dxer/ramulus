@@ -4937,6 +4937,11 @@ export const en: Record<keyof typeof zhCN, string> = {
   "computer.dest.title": "Computers",
   "computer.dest.subtitle": "Connect to paired remote machines or local displays with zero-distraction immersion.",
   "computer.dest.pairDevice": "Pair computer",
+  "computer.dest.hostsOnline": "Hosts online",
+  "computer.dest.noDisplay":
+    "No desktop session is available. Start the Host from a local desktop or set up a virtual desktop.",
+  "computer.dest.autostartDisabled":
+    "Automatic startup is off. Start Computer on the Host or re-enable automatic startup.",
   "computer.dest.devices": "Devices",
   "computer.dest.liveSessions": "Active desktops",
   "computer.dest.myDevices": "My computers",
@@ -4978,6 +4983,7 @@ export const en: Record<keyof typeof zhCN, string> = {
   "computer.dest.serviceNotInstalledBody": "Ramulus Computer runtime is not installed or not supported on this Host.",
   "computer.dest.startService": "Start service",
   "computer.dest.startingService": "Starting…",
+  "computer.dest.serviceStartingBody": "The desktop service is starting. This view will update automatically.",
   "computer.dest.recheckService": "Recheck",
   "computer.dest.handoffBadge": "Needs you",
   "computer.scale.title": "Display scaling",
@@ -5111,6 +5117,10 @@ export const en: Record<keyof typeof zhCN, string> = {
   "computer.wizard.fgOnly": "Foreground only",
   "computer.wizard.currentSpace": "Current space",
   "computer.wizard.shareLive": "Share",
+  "computer.wizard.liveGuideInViewer":
+    "Realtime shares this view with the model. Standard sends a screenshot per question. Guide marks appear only in the Ramulus Live view.",
+  "computer.wizard.liveGuideWithoutAnnotations":
+    "Realtime shares this view with the model. Standard sends a screenshot per question. The Agent can guide you verbally. On-screen annotations are unavailable.",
   "computer.wizard.liveGuideHint":
     "Live shares this view with the model. During a task, Codex or Pi sees changes and action results. You control the computer.",
   "computer.wizard.liveActHint":

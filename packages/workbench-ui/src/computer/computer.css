@@ -1039,6 +1039,23 @@ button.comp-hud-stop {
   user-select: none;
 }
 
+.comp-viewer-guides {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  filter: drop-shadow(0 1px 2px #0006);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .comp-guide-countdown {
+    animation: comp-guide-elapse linear forwards;
+  }
+}
+@keyframes comp-guide-elapse {
+  to {
+    stroke-dashoffset: 1;
+  }
+}
 .comp-video-overlay {
   position: absolute;
   pointer-events: none;

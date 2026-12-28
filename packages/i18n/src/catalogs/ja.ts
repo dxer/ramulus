@@ -4810,6 +4810,11 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "computer.dest.title": "PC",
   "computer.dest.subtitle": "ペアリング済みのリモートマシンやローカル画面に接続し、集中できる没入環境で操作できます。",
   "computer.dest.pairDevice": "PC をペアリング",
+  "computer.dest.hostsOnline": "オンラインのホスト",
+  "computer.dest.noDisplay":
+    "デスクトップを利用できません。ローカルのデスクトップからホストを起動するか、仮想デスクトップを設定してください。",
+  "computer.dest.autostartDisabled":
+    "自動起動はオフです。ホストで Computer を起動するか、自動起動を有効にしてください。",
   "computer.dest.devices": "デバイス",
   "computer.dest.liveSessions": "アクティブなデスクトップ",
   "computer.dest.myDevices": "自分の PC",
@@ -4853,6 +4858,7 @@ export const ja: Record<keyof typeof zhCN, string> = {
     "この Host には Ramulus Computer ランタイムがインストールされていないか、サポートされていません。",
   "computer.dest.startService": "サービスを起動",
   "computer.dest.startingService": "起動中…",
+  "computer.dest.serviceStartingBody": "デスクトップサービスを起動しています。接続すると自動的に更新されます。",
   "computer.dest.recheckService": "再確認",
   "computer.dest.handoffBadge": "操作が必要",
   "computer.scale.title": "画面のスケーリング",
@@ -4990,6 +4996,10 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "computer.wizard.fgOnly": "前面のみ",
   "computer.wizard.currentSpace": "現在の操作スペース",
   "computer.wizard.shareLive": "共有",
+  "computer.wizard.liveGuideInViewer":
+    "リアルタイムではこの画面をモデルと共有し、標準では質問ごとにスクリーンショットを送信します。ガイドの印は Ramulus のライブ画面にのみ表示されます。",
+  "computer.wizard.liveGuideWithoutAnnotations":
+    "リアルタイムではこの画面をモデルと共有し、標準では質問ごとにスクリーンショットを送信します。この環境では画面上に印を付けられないため、エージェントが言葉で操作を案内します。",
   "computer.wizard.liveGuideHint":
     "Live は画面をモデルと共有します。作業中は Codex または Pi が画面の変化と操作結果を受け取り、操作はあなたが行います。",
   "computer.wizard.liveActHint":

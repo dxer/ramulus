@@ -80,6 +80,7 @@ import { prepareVideoTrack } from "./prepare-video-track.ts";
 import { StopProgressTracker } from "./stop-progress.ts";
 import { useLiveAudio } from "./use-live-audio.ts";
 import { useLiveTask } from "./use-live-task.tsx";
+import { type GuideUpdate, useViewerAnnotations } from "./ViewerAnnotations.tsx";
 import { computerFramePoint, computerFrameRect } from "./viewport-geometry.ts";
 
 const EMPTY_SOURCES: readonly HostSourceSummary[] = [];
@@ -262,6 +263,8 @@ export function ComputerStageView({
   const [liveTelemetry, setLiveTelemetry] = useState<ComputerStreamTelemetry | null>(null);
   const [diagHudOpen, setDiagHudOpen] = useState(false);
   const [remotePlatform, setRemotePlatform] = useState<string | null>(null);
+  const [viewerGuideHost, setViewerGuideHost] = useState<typeof computer | null>(null);
+  const viewerAnnotations = viewerGuideHost === computer;
   const [hostTargets, setHostTargets] = useState<ComputerTarget[]>([]);
   const [pointerLocked, setPointerLocked] = useState(false);
   const [coPilotOpen, setCoPilotOpen] = useState(false);
@@ -314,6 +317,7 @@ export function ComputerStageView({
     }
   }, [hidden, session?.controller.kind, session?.state, streamStatus]);
   const streamRef = useRef<ComputerStreamConnection | null>(null);
+  const receiveGuide = useRef<((update: GuideUpdate) => void) | null>(null);
   const liveAudioRef = useRef<ReturnType<typeof useLiveAudio> | null>(null);
   const seqRef = useRef(0);
   const hitReqRef = useRef(0);
@@ -704,6 +708,7 @@ export function ComputerStageView({
         .status(ac.signal)
         .then((st) => {
           if (!alive || ac.signal.aborted) return;
+          setViewerGuideHost(st?.capabilities?.viewerAnnotations ? computer : null);
           if (typeof st?.platform === "string" && st.platform) {
             setRemotePlatform(st.platform);
           }
@@ -998,6 +1003,10 @@ export function ComputerStageView({
         },
         onControl: (envMsg) => {
           if (!active) return;
+          if (envMsg.type === "overlay.annotations.upsert" || envMsg.type === "overlay.annotations.clear") {
+            receiveGuide.current?.(envMsg);
+            return;
+          }
           if (envMsg.type === "live.status.changed") {
             liveStatusReader.current?.invalidate();
             return;
@@ -1686,6 +1695,14 @@ export function ComputerStageView({
   );
 
   const liveSettings = settings.live ?? DEFAULT_COMPUTER_SETTINGS.live;
+  const guideMarks = useViewerAnnotations(
+    streamRef,
+    receiveGuide,
+    viewerAnnotations && isLiveSession && livePicture && canControl && !annotating && !session.preempted
+      ? `${viewKey}:${streamEpoch}:${transport}`
+      : null,
+    geometryEpoch,
+  );
   const currentLiveSubMode: ComputerLiveSubMode = session?.liveSubMode ?? liveSettings.defaultSubMode ?? "act";
   const liveClient = computer as typeof computer & ComputerLiveLoopClientExt;
 
@@ -1931,6 +1948,7 @@ export function ComputerStageView({
         ) {
           const next = await computer.startLiveLoop(sessionId, {
             ...liveStartOptions(api, updated.workspaceId, liveSettings),
+            ...(viewerAnnotations && { viewerAnnotations: true }),
             provider: liveLoop.effectiveProvider,
             ...(liveLoop.model ? { model: liveLoop.model } : {}),
           });
@@ -1956,6 +1974,7 @@ export function ComputerStageView({
       stopTracker,
       stopped,
       t,
+      viewerAnnotations,
       viewKey,
     ],
   );
@@ -2044,6 +2063,7 @@ export function ComputerStageView({
       const next = await liveClient.startLiveLoop(sessionId, {
         maxFps: liveSettings.aiVisionMaxFps,
         maxEdge: liveSettings.aiVisionMaxEdge,
+        ...(viewerAnnotations && { viewerAnnotations: true }),
         ...liveStartOptions(api, session?.workspaceId, liveSettings),
       });
       if (activeViewRef.current !== viewKey || next.sessionId !== sessionId || stopTracker.current) return;
@@ -2069,6 +2089,7 @@ export function ComputerStageView({
     liveSettings,
     task.canStart,
     stopTracker,
+    viewerAnnotations,
     viewKey,
     api,
     session,
@@ -3530,6 +3551,7 @@ export function ComputerStageView({
               scaleMode={localPrefs.scaleMode}
               sharedViewport
               approvalTarget={annotating ? null : (session?.pendingApproval?.targetRect ?? null)}
+              guideMarks={guideMarks}
               mobileSettings={settings.mobile}
               cursorSettings={settings.cursor}
               shortcutsToRemote={localPrefs.shortcutsToRemote}

@@ -4,7 +4,7 @@ import { type HostSourceSummary, newCommandId } from "@ramulus/client";
 import { type BrowserSession, type ComputerSession, splitHostScope } from "@ramulus/core";
 import { type ReactNode, useEffect, useId, useState } from "react";
 import { openComputerWizard } from "../../computer/ComputerWizard.tsx";
-import { getSessionThumbnail, subscribeSessionThumbnails } from "../../computer/host-helpers.ts";
+import { computerStartupHint, getSessionThumbnail, subscribeSessionThumbnails } from "../../computer/host-helpers.ts";
 import { openLiveEntry } from "../../computer/LiveEntry.tsx";
 import { liveEntryLabel, liveSessionsForEntry } from "../../computer/live-entry.ts";
 import { formatUserError } from "../../errors.ts";
@@ -41,7 +41,9 @@ function osDisplayLabel(platform: string | undefined, arch: string | undefined):
       : /linux/i.test(platform)
         ? "Linux"
         : platform;
-  return arch ? `${os} · ${arch}` : os;
+  // Use the same label before (Node) and after (Rust) the driver handshake.
+  const cpu = arch === "aarch64" ? "arm64" : arch === "x86_64" ? "x64" : arch;
+  return cpu ? `${os} · ${cpu}` : os;
 }
 
 function encoderLabel(encoders: readonly string[] | undefined): string | null {
@@ -238,7 +240,9 @@ export function ComputerDeviceDeck() {
     const isRechecking = recheckingKey === source.key;
     const permsMissing = status?.status === "permissions-required";
     const serviceNotInstalled = status?.status === "not-installed" || status?.status === "unsupported";
-    const serviceOffline = Boolean(status && !status.ready && !permsMissing);
+    const serviceOffline = Boolean(status && !status.ready && !permsMissing && !status.starting);
+    const startupHint = computerStartupHint(status);
+    const recheckOnly = serviceNotInstalled || Boolean(startupHint);
     const route = source.local ? null : source.path ? formatRouteLabel(t, source.path) : null;
     const rtt = isOnline ? formatRttMs(source.rttMs) : null;
     const osText = osDisplayLabel(status?.platform, status?.arch);
@@ -265,7 +269,7 @@ export function ComputerDeviceDeck() {
             onOpened: (sess) => enterSession(sess.id),
           });
       }
-      if (serviceNotInstalled) return null;
+      if (recheckOnly) return null;
       if (serviceOffline) return () => void recoverHostService(source);
       if (canControl) {
         if (desktopSession) return () => enterSession(desktopSession.id);
@@ -290,10 +294,7 @@ export function ComputerDeviceDeck() {
 
     const statusTone = hasHandoff ? "att" : hasAgentActing ? "run" : isOnline ? "accent" : "muted";
     const hasSecondaryActions = Boolean(
-      isOnline &&
-        canView &&
-        !probeError &&
-        ((serviceOffline && !serviceNotInstalled) || (canControl && !permsMissing && !serviceNotInstalled)),
+      isOnline && canView && !probeError && !recheckOnly && (serviceOffline || (canControl && !permsMissing)),
     );
 
     const previewContent = (
@@ -358,6 +359,10 @@ export function ComputerDeviceDeck() {
               </h2>
               {serviceNotInstalled ? (
                 <span className="tag att">{t("computer.dest.serviceNotInstalled")}</span>
+              ) : status?.starting ? (
+                <span className="tag" role="status">
+                  {t("computer.dest.startingService")}
+                </span>
               ) : serviceOffline ? (
                 <span className="tag att">{t("computer.dest.serviceOffline")}</span>
               ) : permsMissing ? (
@@ -424,6 +429,8 @@ export function ComputerDeviceDeck() {
             </p>
           ) : serviceNotInstalled ? (
             <p className="comp-deck-note">{t("computer.dest.serviceNotInstalledBody")}</p>
+          ) : startupHint ? (
+            <p className="comp-deck-note">{t(startupHint)}</p>
           ) : serviceOffline ? (
             <p className="comp-deck-note">{t("computer.dest.serviceOfflineBody")}</p>
           ) : !canControl ? (
@@ -499,7 +506,7 @@ export function ComputerDeviceDeck() {
                 <Icon name="shield" cls="xs" />
                 <span>{t("computer.dest.grantPerms")}</span>
               </button>
-            ) : serviceNotInstalled || probeError ? (
+            ) : recheckOnly || probeError ? (
               <button
                 type="button"
                 className="btn sm comp-deck-btn-sec"
@@ -588,7 +595,7 @@ export function ComputerDeviceDeck() {
           <b className="num">
             {liveCount}/{hosts.length}
           </b>
-          <span>{t("computer.dest.devices")}</span>
+          <span>{t("computer.dest.hostsOnline")}</span>
         </span>
         {activeSessions.length > 0 ? (
           <span className="comp-deck-stat is-secondary">
