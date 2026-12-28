@@ -741,6 +741,7 @@ export function VoiceSettingsPage({
     activeSttModel && (activeSttModel.engine === "sherpa_onnx" ? runtimeReady : Boolean(status?.whisperCliAvailable)),
   );
   const sttReady = Boolean(activeSttModel && sttEngineReady);
+  const sttTestReady = isCloudMode ? Boolean(status?.cloudStt?.ready) : sttReady;
 
   // Resolve current TTS labels cleanly for Ramulus menu pickers
   const clampedRate = Number(Math.min(1.75, Math.max(0.75, config.ttsRate)).toFixed(2));
@@ -945,7 +946,7 @@ export function VoiceSettingsPage({
             title={t("voice.sttSection")}
             actions={
               <div className="voice-sec-actions">
-                {!isCloudMode && sttReady ? (
+                {sttTestReady ? (
                   isInsecureOrigin ? (
                     <button
                       type="button"
@@ -1020,31 +1021,27 @@ export function VoiceSettingsPage({
               }}
             />
 
-            {!isCloudMode ? (
-              <>
-                {isInsecureOrigin ? <div className="voice-stt-inline-note">{t("voice.sttInsecureNote")}</div> : null}
-                <VoiceDictationBar voice={sttTest} hideSettingsAction />
-                {sttTestResult ? (
-                  <section
-                    className="voice-stt-preview voice-stt-preview-inline"
-                    aria-label={t("voice.sttTestResultLabel")}
-                  >
-                    <div className="voice-stt-preview-head">
-                      <span className="voice-stt-preview-label">{t("voice.sttTestResultLabel")}</span>
-                      <div className="voice-stt-preview-tags">
-                        {sttTestResult.language ? <span className="tag mono">{sttTestResult.language}</span> : null}
-                        {sttTestResult.durationMs !== null ? (
-                          <span className="tag num">{formatLatency(sttTestResult.durationMs)}</span>
-                        ) : null}
-                        <button type="button" className="btn xs ghost" onClick={() => setSttTestResult(null)}>
-                          {t("voice.sttTestClear")}
-                        </button>
-                      </div>
-                    </div>
-                    <p className="voice-stt-preview-text">{sttTestResult.text}</p>
-                  </section>
-                ) : null}
-              </>
+            {isInsecureOrigin ? <div className="voice-stt-inline-note">{t("voice.sttInsecureNote")}</div> : null}
+            <VoiceDictationBar voice={sttTest} hideSettingsAction />
+            {sttTestResult ? (
+              <section
+                className="voice-stt-preview voice-stt-preview-inline"
+                aria-label={t("voice.sttTestResultLabel")}
+              >
+                <div className="voice-stt-preview-head">
+                  <span className="voice-stt-preview-label">{t("voice.sttTestResultLabel")}</span>
+                  <div className="voice-stt-preview-tags">
+                    {sttTestResult.language ? <span className="tag mono">{sttTestResult.language}</span> : null}
+                    {sttTestResult.durationMs !== null ? (
+                      <span className="tag num">{formatLatency(sttTestResult.durationMs)}</span>
+                    ) : null}
+                    <button type="button" className="btn xs ghost" onClick={() => setSttTestResult(null)}>
+                      {t("voice.sttTestClear")}
+                    </button>
+                  </div>
+                </div>
+                <p className="voice-stt-preview-text">{sttTestResult.text}</p>
+              </section>
             ) : null}
 
             {/* ── STT source and provider-specific configuration ── */}
