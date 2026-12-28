@@ -13,6 +13,8 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use ashpd::zbus;
+
 pub(crate) const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub(crate) async fn fresh_session_connection() -> anyhow::Result<zbus::Connection> {
