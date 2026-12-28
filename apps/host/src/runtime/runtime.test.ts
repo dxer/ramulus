@@ -140,9 +140,12 @@ describe("Managed Runtime Manager", () => {
       expect(resolveExecutablesOnPath("unrelated", env)).toEqual([]);
       expect(installPlans(env).map((p) => p.id)).not.toContain("rg");
       expect(installPlans(env).map((p) => p.id)).not.toContain("jq");
-      if (process.platform !== "win32") {
-        expect(execFileSync("jq", ["--version"], { env, encoding: "utf8" }).trim()).toBe("jq-1.8.2");
-        expect(execFileSync("rg", ["--version"], { env, encoding: "utf8" }).trim()).toBe("ripgrep 14.1.1");
+      for (const [command, version] of Object.entries({ jq: "jq-1.8.2", rg: "ripgrep 14.1.1" })) {
+        const shim = join(manager.managedBinDir, process.platform === "win32" ? `${command}.cmd` : command);
+        expect(resolveExecutablesOnPath(command, env)[0]).toBe(shim);
+        if (process.platform !== "win32") {
+          expect(execFileSync(command, ["--version"], { env, encoding: "utf8" }).trim()).toBe(version);
+        }
       }
       const fallback = new RuntimeManager({ env: { PATH: system }, runtimesDir, bundledRuntimesDir: null });
       expect(await fallback.inspect("jq")).toMatchObject({ source: "system", version: "1.7", status: "ready" });

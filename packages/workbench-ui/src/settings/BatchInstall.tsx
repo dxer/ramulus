@@ -15,12 +15,12 @@ interface Choice {
 
 function Review({
   choices,
-  download,
+  downloadOnly,
   close,
   submit,
 }: {
   choices: readonly Choice[];
-  download: boolean;
+  downloadOnly: boolean;
   close: () => void;
   submit: (selected: Choice[]) => void;
 }) {
@@ -54,7 +54,7 @@ function Review({
           {[...new Set(choices.map((item) => item.group))].map((group) => (
             <div key={group ?? "available"} className="batch-group">
               {group && <div className="wiz-sec-t">{group}</div>}
-              <WizardOptionGroup mode="check" layout={group && !download ? "grid" : "stack"} label={group}>
+              <WizardOptionGroup mode="check" layout={group && !downloadOnly ? "grid" : "stack"} label={group}>
                 {choices
                   .filter((item) => item.group === group)
                   .map((item) => (
@@ -81,7 +81,9 @@ function Review({
         <WizardFooter
           onCancel={close}
           primaryType="button"
-          primaryLabel={t(download ? "batch.downloadSelected" : "batch.installSelected", { count: selected.length })}
+          primaryLabel={t(downloadOnly ? "batch.downloadSelected" : "batch.installSelected", {
+            count: selected.length,
+          })}
           primaryDisabled={!selected.length}
           onPrimary={() => {
             close();
@@ -99,13 +101,13 @@ export function BatchInstall<T extends Choice>({
   scope,
   choices,
   disabled,
-  download = false,
+  downloadOnly = false,
   onSubmit,
 }: {
   scope: string;
   choices: T[];
   disabled?: boolean;
-  download?: boolean;
+  downloadOnly?: boolean;
   onSubmit: (selected: T[]) => void;
 }) {
   const { overlays } = useShell();
@@ -118,13 +120,13 @@ export function BatchInstall<T extends Choice>({
     };
   });
   if (choices.length < 2) return null;
-  const title = t(download ? "batch.download" : "batch.install");
+  const title = t(downloadOnly ? "batch.download" : "batch.install");
   const open = () =>
     overlays.dialog(
       (close) => (
         <Review
           choices={choices}
-          download={download}
+          downloadOnly={downloadOnly}
           close={close}
           submit={(selected) => {
             const latest = current.current;

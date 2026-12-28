@@ -892,7 +892,7 @@ export function VoiceSettingsPage({
         actions={
           <>
             <BatchInstall
-              download
+              downloadOnly
               scope={voiceCacheKey + config.mirror}
               choices={downloadChoices}
               onSubmit={(items) => void downloadSelected(items)}
