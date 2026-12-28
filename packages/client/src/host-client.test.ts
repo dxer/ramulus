@@ -1274,6 +1274,37 @@ describe("Wave 5 Voice, MCP Bundles, Usage, and Data Portability methods", () =>
     expect(new Headers(calls[2]?.headers).get("accept")).not.toBe("audio/mpeg, audio/wav;q=0.8");
   });
 
+  it("serializes a typed Cloud preview discard request with the operator headers", async () => {
+    const session = crypto.randomUUID();
+    const calls: Array<{ url: string; method: string; auth: string; accept: string; body: unknown }> = [];
+    const client = createHostClient({
+      baseUrl: "http://127.0.0.1:4317",
+      token: "op",
+      fetch: async (input, init) => {
+        const headers = new Headers(init?.headers);
+        calls.push({
+          url: String(input),
+          method: init?.method ?? "GET",
+          auth: headers.get("authorization") ?? "",
+          accept: headers.get("accept") ?? "",
+          body: init?.body ? JSON.parse(String(init.body)) : undefined,
+        });
+        return Response.json({ ok: true });
+      },
+    });
+
+    await expect(client.discardVoicePreview!(session)).resolves.toEqual({ ok: true });
+    expect(calls).toEqual([
+      {
+        url: "http://127.0.0.1:4317/api/voice/preview/discard",
+        method: "POST",
+        auth: "Ramulus-Host op",
+        accept: VOICE_ACCEPT_HEADER,
+        body: { session },
+      },
+    ]);
+  });
+
   it("avoids lossy vocabulary writes to older Hosts and reuses advertised support", async () => {
     const terms = [{ term: "issue", aliases: ["衣袖"] }];
     const calls: string[] = [];

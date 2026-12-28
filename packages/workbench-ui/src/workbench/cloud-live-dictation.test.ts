@@ -4,16 +4,17 @@ import { startCloudLiveDictation } from "./cloud-live-dictation.ts";
 
 function begin() {
   const previewVoiceDictation = vi.fn<NonNullable<HostClient["previewVoiceDictation"]>>();
+  const discardVoicePreview = vi.fn<NonNullable<HostClient["discardVoicePreview"]>>().mockResolvedValue({ ok: true });
   const show = vi.fn();
   const session = startCloudLiveDictation({
-    client: { previewVoiceDictation } as unknown as HostClient,
+    client: { previewVoiceDictation, discardVoicePreview } as unknown as HostClient,
     language: "zh",
     provider: "volcengine",
     model: "seed-asr-realtime-2.5-261225",
     show,
   });
   expect(session).not.toBeNull();
-  return { previewVoiceDictation, show, session: session! };
+  return { previewVoiceDictation, discardVoicePreview, show, session: session! };
 }
 
 it("flushes 220ms PCM deltas from index zero and commits the remaining tail", async () => {
@@ -46,13 +47,16 @@ it("returns null after a stream error so the caller can submit the retained WAV"
 });
 
 it("does not publish a late preview after cancellation", async () => {
-  const { previewVoiceDictation, session, show } = begin();
+  const { previewVoiceDictation, discardVoicePreview, session, show } = begin();
   let release!: (text: string) => void;
   previewVoiceDictation.mockReturnValueOnce(new Promise((resolve) => (release = resolve)));
   session.append(new Uint8Array(220 * 32).fill(1), 0.1);
   await vi.waitFor(() => expect(previewVoiceDictation).toHaveBeenCalledOnce());
 
   session.cancel();
+  expect(previewVoiceDictation.mock.calls[0]?.[1]?.aborted).toBe(true);
+  await vi.waitFor(() => expect(discardVoicePreview).toHaveBeenCalledOnce());
+  expect(discardVoicePreview).toHaveBeenCalledWith(previewVoiceDictation.mock.calls[0]?.[0].session);
   release("late");
   await expect(session.finish()).resolves.toBeNull();
   expect(show).not.toHaveBeenCalled();

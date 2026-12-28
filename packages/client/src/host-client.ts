@@ -1627,6 +1627,7 @@ export interface HostClient {
     input: Omit<DictationChunk, "pcm"> & { pcm: Uint8Array },
     signal: AbortSignal,
   ): Promise<string>;
+  discardVoicePreview?(session: string, signal?: AbortSignal): Promise<{ ok: boolean }>;
   prepareVoiceDictation?(signal?: AbortSignal): Promise<boolean>;
   updateVoiceConfig?(patch: VoiceConfigUpdate, signal?: AbortSignal): Promise<VoiceConfig>;
   testCloudStt?(input?: CloudSttTestRequest, signal?: AbortSignal): Promise<CloudSttTestResult>;
@@ -4860,6 +4861,12 @@ export function createHostClient(options: HostClientOptions): HostClient {
           timeoutMs: 30_000,
         })
       ).text,
+    discardVoicePreview: (session, signal) =>
+      json(OkResponse, VoiceRoutes.discardPreview, {
+        ...voiceOperator(signal, "POST", { session }),
+        retry: false,
+        timeoutMs: 10_000,
+      }),
     prepareVoiceDictation: async (signal) =>
       (await json(OkResponse, VoiceRoutes.prepare, operator(signal, "POST", {}))).ok,
     updateVoiceConfig: async (patch, signal) => {
