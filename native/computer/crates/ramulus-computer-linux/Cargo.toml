@@ -48,7 +48,7 @@ atspi = { version = "0.30", default-features = false, features = ["proxies", "wr
 # services. The session a11y bus is what gdbus/pyatspi use and is the only
 # route this crate takes; the CI feature-graph guard keeps `p2p` out.
 atspi-connection = { version = "0.14", default-features = false, features = ["wrappers"] }
-evdev = "0.12"
+evdev = "0.13"
 # Math-expression evaluator for parallel_mouse_drag `fn` paths (y = f(x)).
 meval = "0.2"
 # Native Wayland backend (window enumeration via wlr-foreign-toplevel-management;
