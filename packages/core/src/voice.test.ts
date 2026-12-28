@@ -56,6 +56,8 @@ import {
   CLOUD_STT_PRESETS,
   CloudSttTestRequest,
   CloudSttTestResult,
+  DictationChunk,
+  RetiredCloudSttPresetId,
   VOICE_ACCEPT_HEADER,
   VOICE_VOCABULARY_ACCEPT,
   VoiceConfig,
@@ -63,19 +65,33 @@ import {
 } from "./voice.ts";
 
 describe("cloud STT contracts", () => {
-  it("matches all six presets and defaults", () => {
+  it("matches the three realtime presets and defaults", () => {
     expect(CLOUD_STT_PRESETS.map((p) => p.id)).toEqual([
-      "siliconflow",
-      "dashscope",
       "volcengine",
-      "groq",
+      "dashscope",
       "openai",
-      "custom_openai",
     ]);
-    expect(CLOUD_STT_PRESETS[0]?.defaultModel).toBe("FunAudioLLM/SenseVoiceSmall");
-    expect(CLOUD_STT_PRESETS[4]?.defaultModel).toBe("gpt-transcribe");
+    expect(CLOUD_STT_PRESETS.flatMap((p) => p.suggestedModels)).toEqual([
+      "seed-asr-realtime-2.5-261225",
+      "seed-asr-realtime-2.0",
+      "qwen3-asr-flash-realtime",
+      "fun-asr-realtime",
+      "gpt-live-transcribe",
+    ]);
+    expect(CLOUD_STT_PRESETS.map((p) => p.protocol)).toEqual([
+      "volcengine_realtime",
+      "dashscope_realtime",
+      "openai_realtime",
+    ]);
+    expect(CLOUD_STT_PRESETS.map((p) => p.streaming)).toEqual([true, true, true]);
+    expect(CLOUD_STT_PRESETS.map((p) => p.supportsLanguage)).toEqual([false, true, true]);
     expect(CLOUD_STT_PRESETS[2]?.optionalAppId).toBeUndefined();
-    expect(VoiceConfig.parse({}).cloudStt).toEqual({ preset: "siliconflow", fallbackToLocal: true });
+    expect(VoiceConfig.parse({}).cloudStt).toEqual({ preset: "volcengine", fallbackToLocal: true });
+  });
+  it("keeps retired preset IDs outside the active schema", () => {
+    expect(RetiredCloudSttPresetId.options).toEqual(["siliconflow", "groq", "custom_openai"]);
+    expect(VoiceConfig.safeParse({ cloudStt: { preset: "siliconflow" } }).success).toBe(false);
+    expect(VoiceConfigUpdate.safeParse({ cloudStt: { preset: "custom_openai" } }).success).toBe(false);
   });
   it("keeps secrets write-only", () => {
     const parsed = VoiceConfig.parse({ cloudSttApiKey: "secret", cloudSttAppId: "app" });
@@ -91,18 +107,22 @@ describe("cloud STT contracts", () => {
       fallbackToLocal: false,
     });
     expect(
-      VoiceConfigUpdate.safeParse({ cloudStt: { presets: { siliconflow: { model: "TeleAI/TeleSpeechASR" } } } })
-        .success,
+      VoiceConfigUpdate.safeParse({ cloudStt: { presets: { dashscope: { model: "fun-asr-realtime" } } } }).success,
     ).toBe(true);
   });
   it("validates test request and result", () => {
     expect(CloudSttTestRequest.parse({ preset: "openai", apiKey: "draft" }).preset).toBe("openai");
     expect(
-      CloudSttTestResult.parse({ ok: true, latencyMs: 12, preset: "openai", model: "whisper-1", message: "ok" }).ok,
+      CloudSttTestResult.parse({ ok: true, latencyMs: 12, preset: "openai", model: "gpt-live-transcribe", message: "ok" }).ok,
     ).toBe(true);
   });
   it("keeps the CORS Accept header within 128 bytes and includes vocabulary", () => {
     expect(Buffer.byteLength(VOICE_ACCEPT_HEADER, "utf8")).toBeLessThanOrEqual(128);
     expect(VOICE_ACCEPT_HEADER.includes(VOICE_VOCABULARY_ACCEPT)).toBe(true);
+  });
+  it("accepts dictation chunk indexes through 2048 and rejects larger values", () => {
+    const session = "00000000-0000-4000-8000-000000000000";
+    expect(DictationChunk.safeParse({ session, index: 2048, final: false, pcm: "AA==" }).success).toBe(true);
+    expect(DictationChunk.safeParse({ session, index: 2049, final: false, pcm: "AA==" }).success).toBe(false);
   });
 });

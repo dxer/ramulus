@@ -266,7 +266,7 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
       fireEvent.click(vocab.getByRole("button", { name: "移除词条 1" }));
       fireEvent.click(vocab.getByRole("button", { name: "保存" }));
       await waitFor(() => expect(update).toHaveBeenCalledWith({ terms: [] }));
-      await vocab.findByText("0");
+      expect(vocab.getByRole("button", { name: "添加词条" })).toBeTruthy();
       fireEvent.click(vocab.getByRole("button", { name: "添加词条" }));
       const input = vocab.getByRole("textbox", { name: "词条 1" }) as HTMLInputElement;
       expect(input.value).toBe("");
@@ -988,8 +988,8 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
       await within(dlg).findByText("语音转文字");
       fireEvent.click(await within(dlg).findByRole("button", { name: "外部服务" }));
       fireEvent.click(await within(dlg).findByRole("button", { name: "服务商: OpenAI" }));
-      const listSheet = await screen.findByRole("dialog", { name: "服务商" });
-      fireEvent.click(within(listSheet).getByRole("button", { name: /OpenAI/ }));
+      const listSheet = await screen.findByRole("menu");
+      fireEvent.click(within(listSheet).getByRole("menuitemradio", { name: /OpenAI/ }));
       const detailSheet = await screen.findByRole("dialog", { name: "OpenAI" });
 
       const key = within(detailSheet).getByLabelText("API Key") as HTMLInputElement;
@@ -1049,8 +1049,8 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
     try {
       const dlg = await openSettingsPage("语音与朗读");
       fireEvent.click(await within(dlg).findByRole("button", { name: "服务商: OpenAI" }));
-      const listSheet = await screen.findByRole("dialog", { name: "服务商" });
-      fireEvent.click(within(listSheet).getByRole("button", { name: /OpenAI/ }));
+      const listSheet = await screen.findByRole("menu");
+      fireEvent.click(within(listSheet).getByRole("menuitemradio", { name: /OpenAI/ }));
       const detailSheet = await screen.findByRole("dialog", { name: "OpenAI" });
       fireEvent.click(within(detailSheet).getByRole("button", { name: "测试连接" }));
       await waitFor(() => expect(cloud.client.testCloudStt).toHaveBeenCalledOnce());
@@ -1059,7 +1059,7 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
         ok: true,
         latencyMs: 42,
         preset: "openai",
-        model: "gpt-transcribe",
+        model: "gpt-live-transcribe",
         code: "200",
         message: "Host A diagnostic",
       });
@@ -1096,7 +1096,7 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
       ok: true,
       latencyMs: 7,
       preset: "openai" as const,
-      model: "gpt-transcribe",
+      model: "gpt-live-transcribe",
       code: "200",
       message: "Host B diagnostic",
     }));
@@ -1104,8 +1104,8 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
     try {
       const dlg = await openSettingsPage("语音与朗读");
       fireEvent.click(await within(dlg).findByRole("button", { name: "服务商: OpenAI" }));
-      const listSheet = await screen.findByRole("dialog", { name: "服务商" });
-      fireEvent.click(within(listSheet).getByRole("button", { name: /OpenAI/ }));
+      const listSheet = await screen.findByRole("menu");
+      fireEvent.click(within(listSheet).getByRole("menuitemradio", { name: /OpenAI/ }));
       const detailSheet = await screen.findByRole("dialog", { name: "OpenAI" });
       fireEvent.click(within(detailSheet).getByRole("button", { name: "测试连接" }));
       await waitFor(() => expect(hostA.client.testCloudStt).toHaveBeenCalledOnce());
@@ -1114,15 +1114,15 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
       fireEvent.click(within(dlg).getByRole("button", { name: "选择 Host" }));
       fireEvent.click(await screen.findByRole("menuitemradio", { name: /Host B/ }));
       fireEvent.click(await within(dlg).findByRole("button", { name: "服务商: OpenAI" }));
-      const listSheetB = await screen.findByRole("dialog", { name: "服务商" });
-      fireEvent.click(within(listSheetB).getByRole("button", { name: /OpenAI/ }));
+      const listSheetB = await screen.findByRole("menu");
+      fireEvent.click(within(listSheetB).getByRole("menuitemradio", { name: /OpenAI/ }));
       const detailSheetB = await screen.findByRole("dialog", { name: "OpenAI" });
 
       resolveA({
         ok: true,
         latencyMs: 42,
         preset: "openai",
-        model: "gpt-transcribe",
+        model: "gpt-live-transcribe",
         code: "200",
         message: "Host A diagnostic",
       });
@@ -1155,8 +1155,8 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
     try {
       const dlg = await openSettingsPage("语音与朗读");
       fireEvent.click(await within(dlg).findByRole("button", { name: "服务商: OpenAI" }));
-      const listSheet = await screen.findByRole("dialog", { name: "服务商" });
-      fireEvent.click(within(listSheet).getByRole("button", { name: /OpenAI/ }));
+      const listSheet = await screen.findByRole("menu");
+      fireEvent.click(within(listSheet).getByRole("menuitemradio", { name: /OpenAI/ }));
       const detailSheet = await screen.findByRole("dialog", { name: "OpenAI" });
       fireEvent.click(within(detailSheet).getByRole("button", { name: "编辑" }));
       const key = within(detailSheet).getByLabelText("API Key");
@@ -1164,18 +1164,19 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
       fireEvent.click(within(detailSheet).getByRole("button", { name: "保存" }));
       await waitFor(() => expect(updateVoiceConfig).toHaveBeenCalledTimes(1));
 
-      fireEvent.click(within(detailSheet).getByRole("button", { name: "返回" }));
-      const backList = await screen.findByRole("dialog", { name: "服务商" });
-      fireEvent.click(within(backList).getByRole("button", { name: /SiliconFlow/ }));
+      fireEvent.click(within(detailSheet).getByRole("button", { name: "关闭" }));
+      fireEvent.click(await within(dlg).findByRole("button", { name: "服务商: OpenAI" }));
+      const backList = await screen.findByRole("menu");
+      fireEvent.click(within(backList).getByRole("menuitemradio", { name: /DashScope/ }));
       expect(updateVoiceConfig).toHaveBeenCalledTimes(1);
 
       releaseFirst();
       await waitFor(() => expect(updateVoiceConfig).toHaveBeenCalledTimes(2));
       expect(calls).toEqual([
         { cloudStt: { preset: "openai" }, cloudSttApiKey: "sk-new-synthetic-9999" },
-        { cloudStt: { preset: "siliconflow" } },
+        { cloudStt: { preset: "dashscope" } },
       ]);
-      await waitFor(() => expect(within(dlg).getByRole("button", { name: /服务商:.*SiliconFlow/ })).toBeTruthy());
+      await waitFor(() => expect(within(dlg).getByRole("button", { name: /服务商:.*DashScope/ })).toBeTruthy());
     } finally {
       app.dispose();
       cloud.fixture.dispose();
@@ -1197,15 +1198,14 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
       expect(dlg.querySelector(".voice-hero")).toBeNull();
       expect(within(dlg).queryByText("高级设置")).toBeNull();
       expect(within(dlg).queryByText("服务地域")).toBeNull();
-      fireEvent.click(within(dlg).getByRole("button", { name: "模型: gpt-transcribe" }));
-      expect(screen.queryByRole("menuitemradio", { name: /自定义模型/ })).toBeNull();
-      fireEvent.keyDown(window, { key: "Escape" });
+      expect(within(dlg).getByText("gpt-live-transcribe")).toBeTruthy();
+      expect(within(dlg).queryByRole("button", { name: "模型: gpt-live-transcribe" })).toBeNull();
 
       // Drill into OpenAI provider detail sheet and test connection at the bottom
       fireEvent.click(within(dlg).getByRole("button", { name: "服务商: OpenAI" }));
-      const listSheet = await screen.findByRole("dialog", { name: "服务商" });
-      expect(within(listSheet).getByRole("switch", { name: "失败时回退本机模型" })).toBeTruthy();
-      fireEvent.click(within(listSheet).getByRole("button", { name: /OpenAI/ }));
+      const listSheet = await screen.findByRole("menu");
+      expect(within(dlg).getByRole("switch", { name: "失败时回退本机模型" })).toBeTruthy();
+      fireEvent.click(within(listSheet).getByRole("menuitemradio", { name: /OpenAI/ }));
       const detailSheet = await screen.findByRole("dialog", { name: "OpenAI" });
       const test = within(detailSheet).getByRole("button", { name: "测试连接" });
       fireEvent.click(test);
@@ -1213,8 +1213,8 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
         expect(cloud.testCloudStt).toHaveBeenCalledWith(
           {
             preset: "openai",
-            baseUrl: "https://api.openai.com/v1",
-            model: "gpt-transcribe",
+            baseUrl: "wss://api.openai.com/v1/realtime?intent=transcription",
+            model: "gpt-live-transcribe",
           },
           expect.any(AbortSignal),
         ),

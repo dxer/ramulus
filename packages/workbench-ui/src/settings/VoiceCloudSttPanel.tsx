@@ -20,7 +20,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useT } from "../i18n.tsx";
-import { Icon, ProviderLogo } from "../icons.tsx";
+import { Icon } from "../icons.tsx";
 import { openExternalUrl } from "../platform-io.ts";
 import { useShell } from "../shell/context.ts";
 import { triggerHaptic } from "../shell/environment.ts";
@@ -28,42 +28,21 @@ import type { MenuItem } from "../ui/overlays.tsx";
 import { Row } from "./controls.tsx";
 
 const PRESET_NAME_KEYS: Record<CloudSttPresetId, string> = {
-  siliconflow: "voice.cloud.preset.siliconflow",
   dashscope: "voice.cloud.preset.dashscope",
   volcengine: "voice.cloud.preset.volcengine",
-  groq: "voice.cloud.preset.groq",
   openai: "voice.cloud.preset.openai",
-  custom_openai: "voice.cloud.preset.custom_openai",
 };
 
-const PRESET_API_KEY_URLS: Partial<Record<CloudSttPresetId, string>> = {
-  siliconflow: "https://cloud.siliconflow.cn/account/ak",
+const PRESET_API_KEY_URLS: Record<CloudSttPresetId, string> = {
   dashscope: "https://bailian.console.aliyun.com/?apiKey=1",
   volcengine: "https://console.volcengine.com/speech/app",
-  groq: "https://console.groq.com/keys",
   openai: "https://platform.openai.com/api-keys",
 };
 
-const MODEL_NOTE_KEYS: Record<string, string> = {
-  "FunAudioLLM/SenseVoiceSmall": "voice.cloud.model.senseVoice",
-  "TeleAI/TeleSpeechASR": "voice.cloud.model.teleSpeech",
-  "qwen3-asr-flash": "voice.cloud.model.qwenFlash",
-  "seed-asr-realtime-2.5-261225": "voice.cloud.model.seedRealtime25",
-  "seed-asr-realtime-2.0": "voice.cloud.model.seedRealtime20",
-  "whisper-large-v3-turbo": "voice.cloud.model.whisperTurbo",
-  "whisper-large-v3": "voice.cloud.model.whisperLarge",
-  "gpt-transcribe": "voice.cloud.model.gptTranscribe",
-  "gpt-4o-mini-transcribe": "voice.cloud.model.gptMiniTranscribe",
-  "whisper-1": "voice.cloud.model.whisperClassic",
-};
-
 const keyPlaceholderKeys: Record<CloudSttPresetId, string> = {
-  siliconflow: "voice.cloud.keyPlaceholder.siliconflow",
   dashscope: "voice.cloud.keyPlaceholder.dashscope",
   volcengine: "voice.cloud.keyPlaceholder.volcengine",
-  groq: "voice.cloud.keyPlaceholder.groq",
   openai: "voice.cloud.keyPlaceholder.openai",
-  custom_openai: "voice.cloud.keyPlaceholder.custom_openai",
 };
 
 export interface CloudSttDraftSnapshot extends CloudSttTestRequest {
@@ -94,32 +73,6 @@ function presetName(t: ReturnType<typeof useT>, preset: CloudSttPresetDef) {
   return t(messageKey(PRESET_NAME_KEYS[preset.id]));
 }
 
-function modelNote(t: ReturnType<typeof useT>, model: string) {
-  const key = MODEL_NOTE_KEYS[model];
-  return key ? t(messageKey(key)) : null;
-}
-
-function ProviderMark({
-  presetId,
-  configured = false,
-  size = "sm",
-}: {
-  presetId: CloudSttPresetId;
-  configured?: boolean;
-  size?: "sm" | "lg";
-}) {
-  return (
-    <span className={`voice-prov-mark is-${size}`} aria-hidden="true">
-      {presetId === "custom_openai" ? (
-        <Icon name="sliders" cls={size === "lg" ? "sm" : "xs"} />
-      ) : (
-        <ProviderLogo provider={presetId} />
-      )}
-      {configured ? <span className="voice-prov-mark-dot" /> : null}
-    </span>
-  );
-}
-
 export function VoiceCloudSttPanel({
   status,
   onPatch,
@@ -138,12 +91,10 @@ export function VoiceCloudSttPanel({
   const api = useShell();
   const t = useT();
   const keyInputId = useId();
-  const modelInputId = useId();
   const baseUrlInputId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
   const localKeyInputRef = useRef<HTMLInputElement | null>(null);
-  const modelInputRef = useRef<HTMLInputElement | null>(null);
-  const focusTargetRef = useRef<"key" | "model" | null>(null);
+  const focusTargetRef = useRef<"key" | null>(null);
 
   const [configOpen, setConfigOpen] = useState(false);
   const [detailPresetId, setDetailPresetId] = useState<CloudSttPresetId>(status.config.cloudStt.preset);
@@ -236,7 +187,7 @@ export function VoiceCloudSttPanel({
   }, [clearDraftKey, onClearTestDiag]);
 
   const openConfigFor = useCallback(
-    (targetId: CloudSttPresetId, focusTarget: "key" | "model" | null = null) => {
+    (targetId: CloudSttPresetId, focusTarget: "key" | null = null) => {
       if (disabled) return;
       focusTargetRef.current = focusTarget;
       setDetailPresetId(targetId);
@@ -253,9 +204,7 @@ export function VoiceCloudSttPanel({
     const focusTarget = focusTargetRef.current;
     focusTargetRef.current = null;
     const raf = window.requestAnimationFrame(() => {
-      if (focusTarget === "model" && modelInputRef.current) {
-        modelInputRef.current.focus({ preventScroll: true });
-      } else if (focusTarget === "key" && localKeyInputRef.current) {
+      if (focusTarget === "key" && localKeyInputRef.current) {
         localKeyInputRef.current.focus({ preventScroll: true });
       } else {
         dialogRef.current?.focus({ preventScroll: true });
@@ -314,12 +263,6 @@ export function VoiceCloudSttPanel({
     return ok;
   };
 
-  const saveModel = () => {
-    const value = draftModel.trim();
-    if (!value || value === (detailStoredPreset?.model ?? detailPreset.defaultModel)) return;
-    void patchPreset(detailPreset.id, { model: value }, "cloudStt.model");
-  };
-
   const saveBaseUrl = () => {
     const value = draftBaseUrl.trim();
     if (value === (detailStoredPreset?.baseUrl ?? detailPreset.defaultBaseUrl)) return;
@@ -348,9 +291,9 @@ export function VoiceCloudSttPanel({
       triggerHaptic(api.platform, api.ui, "selection");
     }
 
-    if (needsSetup) {
-      openConfigFor(item.id, !isConfigured ? "key" : null);
-    }
+    // Selecting a provider always opens its detail surface so the next action is
+    // clear, including when the provider already has a saved key.
+    if (needsSetup || isConfigured) openConfigFor(item.id, !isConfigured ? "key" : null);
   };
 
   const openProviderMenu = (anchor: HTMLElement) => {
@@ -360,7 +303,6 @@ export function VoiceCloudSttPanel({
       const isConfigured = Boolean(cloudStatus?.configuredPresets.includes(item.id));
       return {
         label: presetName(t, item),
-        mark: <ProviderMark presetId={item.id} configured={isConfigured} />,
         checked: item.id === activePreset.id,
         run: () => selectProviderFromMenu(item),
       };
@@ -372,7 +314,6 @@ export function VoiceCloudSttPanel({
   const openMainModelMenu = (anchor: HTMLElement) => {
     const items: MenuItem[] = activePreset.suggestedModels.map((model) => ({
       label: model,
-      ...(modelNote(t, model) ? { sub: modelNote(t, model) ?? undefined } : {}),
       checked: activeEffectiveModel === model,
       run: () => {
         setDraftModel(model);
@@ -413,7 +354,6 @@ export function VoiceCloudSttPanel({
 
   const handleDone = () => {
     saveBaseUrl();
-    if (detailPreset.id === "custom_openai") saveModel();
     closeConfig();
   };
 
@@ -435,7 +375,6 @@ export function VoiceCloudSttPanel({
         tabIndex={-1}
       >
         <header className="dlg-h voice-dlg-h">
-          <ProviderMark presetId={detailPreset.id} configured={detailHasSavedKey} size="lg" />
           <div className="voice-dlg-head-copy">
             <h3 className="ell">{detailDisplayName}</h3>
           </div>
@@ -613,33 +552,6 @@ export function VoiceCloudSttPanel({
               />
             </div>
 
-            {/* Model input only for custom_openai (built-in providers pick models on the main page) */}
-            {detailPreset.id === "custom_openai" ? (
-              <div className="voice-dlg-field" data-setting="voice.cloudModel" tabIndex={-1}>
-                <div className="voice-sheet-field-head">
-                  <label htmlFor={modelInputId}>{t("voice.cloud.model")}</label>
-                </div>
-                <input
-                  ref={modelInputRef}
-                  id={modelInputId}
-                  type="text"
-                  className="input mono voice-sheet-input"
-                  autoComplete="off"
-                  spellCheck={false}
-                  disabled={disabled}
-                  value={draftModel}
-                  placeholder={t("voice.cloud.modelPlaceholder")}
-                  onChange={(event) => setDraftModel(event.currentTarget.value)}
-                  onBlur={saveModel}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-                      event.preventDefault();
-                      saveModel();
-                    }
-                  }}
-                />
-              </div>
-            ) : null}
           </div>
 
           {cloudTestDiag ? (
@@ -685,7 +597,7 @@ export function VoiceCloudSttPanel({
             disabled={cloudTesting || !canTestDetail}
             onClick={onTestConnection}
           >
-            {cloudTesting ? <span className="spin" /> : <Icon name="bolt" cls="xs" />}
+            {cloudTesting ? <span className="spin" /> : null}
             <span>{cloudTesting ? t("voice.cloud.testing") : t("voice.cloud.testConnection")}</span>
           </button>
           <span className="sp" />
@@ -721,7 +633,6 @@ export function VoiceCloudSttPanel({
             disabled={disabled}
             onClick={(event) => openProviderMenu(event.currentTarget)}
           >
-            <ProviderMark presetId={activePreset.id} />
             <span className="voice-picker-label ell">{activeDisplayName}</span>
             <Icon name="down" cls="xs voice-picker-chev" />
           </button>
@@ -731,7 +642,6 @@ export function VoiceCloudSttPanel({
             disabled={disabled}
             onClick={() => openConfigFor(activePreset.id, !activeHasSavedKey ? "key" : null)}
           >
-            <Icon name="key" cls="xs" />
             <span>
               {activeNeedsConfig
                 ? activeHasSavedKey
@@ -744,22 +654,7 @@ export function VoiceCloudSttPanel({
       </Row>
 
       <Row setting="voice.cloudModel" title={t("voice.cloud.model")}>
-        {activePreset.id === "custom_openai" ? (
-          <button
-            type="button"
-            className="voice-picker-btn voice-provider-trigger"
-            aria-haspopup="dialog"
-            aria-label={`${t("voice.cloud.model")}: ${activeEffectiveModel || t("voice.cloud.notSet")}`}
-            disabled={disabled}
-            onClick={() => openConfigFor("custom_openai", "model")}
-          >
-            <Icon name="sparkles" cls="xs voice-picker-ic" />
-            <span className={`voice-picker-label ell${activeEffectiveModel ? " mono" : ""}`}>
-              {activeEffectiveModel || t("voice.cloud.notSet")}
-            </span>
-            <Icon name="chev" cls="xs voice-picker-chev" />
-          </button>
-        ) : activePreset.suggestedModels.length > 1 ? (
+        {activePreset.suggestedModels.length > 1 ? (
           <button
             type="button"
             className="voice-picker-btn"
@@ -768,13 +663,11 @@ export function VoiceCloudSttPanel({
             disabled={disabled}
             onClick={(event) => openMainModelMenu(event.currentTarget)}
           >
-            <Icon name="sparkles" cls="xs voice-picker-ic" />
             <span className="voice-picker-label ell mono">{activeEffectiveModel}</span>
             <Icon name="down" cls="xs voice-picker-chev" />
           </button>
         ) : (
           <span className="voice-static-val mono" title={activeEffectiveModel}>
-            <Icon name="sparkles" cls="xs voice-picker-ic" />
             <span className="ell">{activeEffectiveModel}</span>
           </span>
         )}

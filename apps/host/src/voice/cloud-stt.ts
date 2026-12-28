@@ -6,8 +6,8 @@ import {
   type CloudSttPresetId,
   type CloudSttProtocol,
   type CloudSttTestResult,
-  getCloudSttPreset,
   type VoiceTerm,
+  getCloudSttPreset,
 } from "@ramulus/core";
 import { type RawData, WebSocket } from "ws";
 import { VoiceError } from "./recognizer.ts";
@@ -16,7 +16,6 @@ export const CLOUD_STT_VAULT_NAMESPACE = "voice_cloud_stt";
 const DEFAULT_CLOUD_STT_TIMEOUT_MS = 45_000;
 const DEFAULT_CLOUD_TEST_TIMEOUT_MS = 15_000;
 const VOLCENGINE_PCM_CHUNK_BYTES = 6_400; // 200 ms @ 16 kHz 16-bit mono PCM
-const MAX_TERMS_PROMPT_CHARS = 600;
 
 export interface CloudSttSecretsStore {
   readInternalSecret(namespace: string, key: string): string | null;
@@ -111,28 +110,6 @@ export function createSilentProbeWav16k(durationMs = 400): Buffer {
   return Buffer.concat([header, pcm]);
 }
 
-export function buildVoiceTermsPrompt(
-  terms?: readonly VoiceTerm[],
-  maxChars = MAX_TERMS_PROMPT_CHARS,
-): string | undefined {
-  if (!terms?.length) return undefined;
-  const seen = new Set<string>();
-  const picked: string[] = [];
-  let length = 0;
-  for (const entry of terms) {
-    const term = entry.term.trim();
-    if (!term) continue;
-    const key = term.toLowerCase();
-    if (seen.has(key)) continue;
-    const nextLength = length + (picked.length > 0 ? 2 : 0) + term.length;
-    if (nextLength > maxChars) break;
-    seen.add(key);
-    picked.push(term);
-    length = nextLength;
-  }
-  return picked.length > 0 ? picked.join(", ") : undefined;
-}
-
 function normalizeLanguageCode(language?: string): string | undefined {
   const trimmed = language?.trim();
   if (!trimmed || trimmed.toLowerCase() === "auto") return undefined;
@@ -181,6 +158,9 @@ function normalizeBaseUrl(raw: string, protocol: CloudSttProtocol): string {
     if (parsed.protocol !== "ws:" && parsed.protocol !== "wss:") {
       throw new VoiceError(400, "cloud_stt_invalid_url", "Volcengine Realtime endpoint must use ws:// or wss://.");
     }
+    return parsed.toString().replace(/\/+$/, "");
+  }
+  if (parsed.protocol === "ws:" || parsed.protocol === "wss:") {
     return parsed.toString().replace(/\/+$/, "");
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
@@ -343,8 +323,6 @@ async function transcribeOpenAiCompatible(
   form.append("response_format", "json");
   const lang = normalizeLanguageCode(params.language);
   if (lang) form.append("language", lang);
-  const prompt = buildVoiceTermsPrompt(params.terms);
-  if (prompt) form.append("prompt", prompt);
 
   const timeout = createTimeoutSignal(timeoutMs, params.signal);
   try {
@@ -428,15 +406,18 @@ async function transcribeDashScopeQwenAsr(
   now: () => number,
 ): Promise<CloudSttAdapterResult> {
   const endpoint = baseUrl.endsWith("/chat/completions") ? baseUrl : `${baseUrl}/chat/completions`;
+  if (/^wss?:\/\//i.test(baseUrl)) {
+    throw new VoiceError(
+      503,
+      "cloud_stt_realtime_unavailable",
+      "DashScope Realtime is not available in this Host build yet.",
+    );
+  }
   const audio = normalizeAudioMimeAndExt(params.mime, params.fileName);
   const dataUri = `data:${audio.mime};base64,${params.bytes.toString("base64")}`;
   const lang = normalizeLanguageCode(params.language);
-  const prompt = buildVoiceTermsPrompt(params.terms);
 
   const messages: unknown[] = [];
-  if (prompt) {
-    messages.push({ role: "system", content: prompt });
-  }
   messages.push({
     role: "user",
     content: [
@@ -677,7 +658,6 @@ async function transcribeVolcengineRealtime(
           );
         }
         ws.send(JSON.stringify({ type: "input_audio_buffer.commit", event_id: randomUUID() }));
-        ws.send(JSON.stringify({ type: "session.close", event_id: randomUUID() }));
         return;
       }
       if (type === "conversation.item.input_audio_transcription.partial") {
@@ -691,6 +671,16 @@ async function transcribeVolcengineRealtime(
         if (typeof msg.transcript === "string" && msg.transcript.trim()) {
           completedParts.push(msg.transcript.trim());
         }
+        // The completed transcript is authoritative. Closing the upstream session is
+        // best-effort cleanup and must never delay the result returned to the caller.
+        try {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: "session.close", event_id: randomUUID() }));
+          }
+        } catch {
+          // ignore best-effort close failures
+        }
+        finishOk(completedParts.join(" ") || lastPartial);
         return;
       }
       if (type === "session.closed") {
@@ -757,10 +747,17 @@ export async function transcribeWithCloudStt(params: CloudSttTranscribeParams): 
   const startedAt = now();
 
   const normalizedParams: CloudSttTranscribeParams = { ...params, apiKey, model };
-  if (presetDef.protocol === "openai_transcriptions") {
+  if (presetDef.protocol === "openai_realtime") {
+    if (/^wss?:\/\//i.test(baseUrl)) {
+      throw new VoiceError(
+        503,
+        "cloud_stt_realtime_unavailable",
+        "OpenAI Realtime is not available in this Host build yet.",
+      );
+    }
     return await transcribeOpenAiCompatible(normalizedParams, baseUrl, fetchFn, timeoutMs, startedAt, now);
   }
-  if (presetDef.protocol === "dashscope_qwen_asr") {
+  if (presetDef.protocol === "dashscope_realtime") {
     return await transcribeDashScopeQwenAsr(normalizedParams, baseUrl, fetchFn, timeoutMs, startedAt, now);
   }
   return await transcribeVolcengineRealtime(normalizedParams, baseUrl, timeoutMs, startedAt, now);

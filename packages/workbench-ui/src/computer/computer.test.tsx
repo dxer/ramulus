@@ -5832,7 +5832,7 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
               ttsLocalModelId: "kokoro-int8-multi-lang-v1_1",
               ttsLocalSpeakerId: 3,
               ttsVoice: null,
-              cloudStt: { preset: "siliconflow", fallbackToLocal: true },
+              cloudStt: { preset: "volcengine", fallbackToLocal: true },
             },
             models: [
               {
@@ -6046,7 +6046,7 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
               ttsLocalModelId: "kokoro-int8-multi-lang-v1_1",
               ttsLocalSpeakerId: 3,
               ttsVoice: null,
-              cloudStt: { preset: "siliconflow", fallbackToLocal: true },
+              cloudStt: { preset: "volcengine", fallbackToLocal: true },
             },
             models: [
               {

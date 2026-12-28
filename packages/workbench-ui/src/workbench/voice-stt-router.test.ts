@@ -18,7 +18,7 @@ function makeStatus(overrides?: Partial<LocalVoiceStatus>): LocalVoiceStatus {
       ttsLocalSpeakerId: 3,
       ttsVoice: null,
       cloudStt: {
-        preset: "siliconflow",
+        preset: "volcengine",
         fallbackToLocal: true,
       },
       ...(overrides?.config ?? {}),
@@ -126,7 +126,7 @@ describe("voice-stt-router Cloud STT readiness & routing", () => {
     const status = makeStatus({
       config: {
         sttProvider: "cloud_api",
-        cloudStt: { preset: "siliconflow", fallbackToLocal: false },
+        cloudStt: { preset: "volcengine", fallbackToLocal: false },
       } as LocalVoiceStatus["config"],
       cloudStt: {
         supported: true,
@@ -135,9 +135,9 @@ describe("voice-stt-router Cloud STT readiness & routing", () => {
         apiKeyHint: null,
         appIdConfigured: false,
         configuredPresets: [],
-        effectivePreset: "siliconflow",
-        effectiveBaseUrl: "https://api.siliconflow.cn/v1",
-        effectiveModel: "FunAudioLLM/SenseVoiceSmall",
+        effectivePreset: "volcengine",
+        effectiveBaseUrl: "wss://openspeech.bytedance.com/api/v3/speech-to-text/realtime",
+        effectiveModel: "seed-asr-realtime-2.5-261225",
       },
     });
     const plan = await resolveVoiceDictationPlan({
@@ -155,7 +155,7 @@ describe("voice-stt-router Cloud STT readiness & routing", () => {
     const status = makeStatus({
       config: {
         sttProvider: "cloud_api",
-        cloudStt: { preset: "siliconflow", fallbackToLocal: true },
+        cloudStt: { preset: "volcengine", fallbackToLocal: true },
       } as LocalVoiceStatus["config"],
       models: [makeInstalledLocalModel()],
       sherpaAvailable: true,
@@ -166,9 +166,9 @@ describe("voice-stt-router Cloud STT readiness & routing", () => {
         apiKeyHint: null,
         appIdConfigured: false,
         configuredPresets: [],
-        effectivePreset: "siliconflow",
-        effectiveBaseUrl: "https://api.siliconflow.cn/v1",
-        effectiveModel: "FunAudioLLM/SenseVoiceSmall",
+        effectivePreset: "volcengine",
+        effectiveBaseUrl: "wss://openspeech.bytedance.com/api/v3/speech-to-text/realtime",
+        effectiveModel: "seed-asr-realtime-2.5-261225",
       },
     });
     const readiness = inspectHostSttReadiness(status);
@@ -185,8 +185,8 @@ describe("voice-stt-router Cloud STT readiness & routing", () => {
       appIdConfigured: false,
       configuredPresets: ["openai"],
       effectivePreset: "openai",
-      effectiveBaseUrl: "https://api.openai.com/v1",
-      effectiveModel: "gpt-transcribe",
+      effectiveBaseUrl: "wss://api.openai.com/v1/realtime?intent=transcription",
+      effectiveModel: "gpt-live-transcribe",
     };
 
     const bothReady = inspectHostSttReadiness(

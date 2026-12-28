@@ -24,7 +24,7 @@ import { extname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import {
   CLOUD_STT_PRESETS,
-  type CloudSttPresetId,
+  CloudSttPresetId,
   type CloudSttStatus,
   type CloudSttTestRequest,
   type CloudSttTestResult,
@@ -43,6 +43,7 @@ import {
   type LocalTtsModelStatus,
   type LocalVoiceStatus,
   QWEN_TTS_MODEL_ID,
+  RetiredCloudSttPresetId,
   RetiredSttModelId,
   type SherpaRuntimeStatus,
   usesKokoroDefaults,
@@ -279,15 +280,95 @@ function directoryByteSize(dir: string): { hasOnnx: boolean; bytes: number } {
   return { hasOnnx, bytes };
 }
 
-function normalizeStoredVoiceConfig(raw: unknown): VoiceConfig {
+const REALTIME_DASHSCOPE_URL = "wss://dashscope.aliyuncs.com/api-ws/v1";
+const REALTIME_OPENAI_URL = "wss://api.openai.com/v1/realtime?intent=transcription";
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
+function normalizedUrl(value: unknown): URL | null {
+  if (typeof value !== "string" || !value.trim()) return null;
+  try {
+    return new URL(value.trim());
+  } catch {
+    return null;
+  }
+}
+
+function isLegacyDashScopeUrl(value: unknown): boolean {
+  const parsed = normalizedUrl(value);
+  return parsed?.hostname === "dashscope.aliyuncs.com" && parsed.pathname.replace(/\/+$/, "") === "/compatible-mode/v1";
+}
+
+function isLegacyOpenAiUrl(value: unknown): boolean {
+  const parsed = normalizedUrl(value);
+  return parsed?.hostname === "api.openai.com" && parsed.pathname.replace(/\/+$/, "") === "/v1";
+}
+
+function migrateCloudSttConfig(raw: unknown): Record<string, unknown> | undefined {
+  const cloud = asRecord(raw);
+  if (!cloud) return undefined;
+
+  const parsedPreset = CloudSttPresetId.safeParse(cloud.preset);
+  const preset = parsedPreset.success ? parsedPreset.data : "volcengine";
+  const presets = asRecord(cloud.presets);
+  const migratedPresets: Record<string, Record<string, string>> = {};
+
+  for (const [presetId, rawOverride] of Object.entries(presets ?? {})) {
+    if (RetiredCloudSttPresetId.safeParse(presetId).success || !CloudSttPresetId.safeParse(presetId).success) continue;
+    const override = asRecord(rawOverride);
+    if (!override) continue;
+    const next: Record<string, string> = {};
+    if (typeof override.baseUrl === "string") next.baseUrl = override.baseUrl;
+    if (typeof override.model === "string") next.model = override.model;
+
+    if (presetId === "dashscope") {
+      if (isLegacyDashScopeUrl(next.baseUrl)) next.baseUrl = REALTIME_DASHSCOPE_URL;
+      if (next.model === "qwen3-asr-flash") next.model = "qwen3-asr-flash-realtime";
+    } else if (presetId === "openai") {
+      if (isLegacyOpenAiUrl(next.baseUrl)) next.baseUrl = REALTIME_OPENAI_URL;
+      if (next.model === "gpt-transcribe" || next.model === "gpt-4o-mini-transcribe" || next.model === "whisper-1") {
+        next.model = "gpt-live-transcribe";
+      }
+    }
+
+    if (Object.keys(next).length > 0) migratedPresets[presetId] = next;
+  }
+
+  const nextCloud: Record<string, unknown> = {
+    ...cloud,
+    preset,
+  };
+  if (Object.keys(migratedPresets).length > 0) nextCloud.presets = migratedPresets;
+  else delete nextCloud.presets;
+  return nextCloud;
+}
+
+/** Normalize persisted voice preferences without dropping valid terms, TTS, or unrelated fields. */
+export function normalizeStoredVoiceConfig(raw: unknown): VoiceConfig {
   if (!raw || typeof raw !== "object") return VoiceConfig.parse({});
   const record = { ...(raw as Record<string, unknown>) };
-  // Migrate superseded model IDs before validating the rest of the stored settings.
-  if (RetiredSttModelId.safeParse(record.activeModelId).success) {
-    record.activeModelId = "sensevoice-small-int8";
-  }
+  // Migrate superseded local model IDs before validating the rest of the stored settings.
+  if (RetiredSttModelId.safeParse(record.activeModelId).success) record.activeModelId = "sensevoice-small-int8";
+  const migratedCloud = migrateCloudSttConfig(record.cloudStt);
+  if (migratedCloud) record.cloudStt = migratedCloud;
+  else delete record.cloudStt;
+
   const parsed = VoiceConfig.safeParse(record);
-  return parsed.success ? parsed.data : VoiceConfig.parse({});
+  if (parsed.success) return parsed.data;
+
+  // A malformed optional field should not reset an otherwise usable voice profile. Validate each
+  // top-level field against the full schema so defaults and all valid fields survive independently.
+  const defaults = VoiceConfig.parse({}) as unknown as Record<string, unknown>;
+  const preserved: Record<string, unknown> = { ...defaults };
+  for (const [key, value] of Object.entries(record)) {
+    const fieldCandidate = VoiceConfig.safeParse({ ...defaults, [key]: value });
+    if (!fieldCandidate.success) continue;
+    const candidate = fieldCandidate.data as unknown as Record<string, unknown>;
+    if (Object.prototype.hasOwnProperty.call(candidate, key)) preserved[key] = candidate[key];
+  }
+  return VoiceConfig.parse(preserved);
 }
 
 export class LocalVoiceManager {

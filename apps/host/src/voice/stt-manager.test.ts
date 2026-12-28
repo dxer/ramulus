@@ -1,13 +1,19 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { KOKORO_EN_TTS_MODEL_ID, KOKORO_TTS_MODEL_ID, LOCAL_STT_MODELS } from "@ramulus/core";
+import { KOKORO_EN_TTS_MODEL_ID, KOKORO_TTS_MODEL_ID, LOCAL_STT_MODELS, VoiceConfig } from "@ramulus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Repo } from "../storage/repo.ts";
 import { kokoroModelForSpeech, kokoroSpeechText } from "./kokoro.ts";
 import { resolveSherpaAsrThreads } from "./recognizer.ts";
 import * as sherpa from "./sherpa-worker.ts";
-import { LocalVoiceManager, type VoiceError, type VoiceExecFileFn, wrapPcm16kMonoWav } from "./stt-manager.ts";
+import {
+  LocalVoiceManager,
+  normalizeStoredVoiceConfig,
+  type VoiceError,
+  type VoiceExecFileFn,
+  wrapPcm16kMonoWav,
+} from "./stt-manager.ts";
 
 function createFakeRepo(): Repo {
   const kv = new Map<string, unknown>();
@@ -18,6 +24,92 @@ function createFakeRepo(): Repo {
     },
   } as unknown as Repo;
 }
+
+describe("normalizeStoredVoiceConfig", () => {
+  const base = VoiceConfig.parse({
+    terms: [{ term: "Ramulus", aliases: ["ramulas"] }],
+    ttsEnabled: false,
+    ttsProvider: "edge_neural",
+    ttsRate: 1.15,
+    ttsEdgeVoice: "zh-CN-XiaoxiaoNeural",
+  });
+
+  it.each(["siliconflow", "groq", "custom_openai"] as const)(
+    "falls back from retired preset %s and prunes retired overrides without losing other settings",
+    (preset) => {
+      const normalized = normalizeStoredVoiceConfig({
+        ...base,
+        cloudStt: {
+          preset,
+          fallbackToLocal: false,
+          presets: {
+            [preset]: { baseUrl: "https://retired.example/v1", model: "retired-model" },
+            openai: { model: "gpt-live-transcribe" },
+          },
+        },
+      });
+      expect(normalized.cloudStt).toEqual({
+        preset: "volcengine",
+        fallbackToLocal: false,
+        presets: { openai: { model: "gpt-live-transcribe" } },
+      });
+      expect(normalized.terms).toEqual(base.terms);
+      expect(normalized.ttsEnabled).toBe(false);
+      expect(normalized.ttsProvider).toBe("edge_neural");
+      expect(normalized.ttsRate).toBe(1.15);
+    },
+  );
+
+  it("upgrades legacy DashScope and OpenAI HTTP endpoint/model pairs in place", () => {
+    const normalized = normalizeStoredVoiceConfig({
+      ...base,
+      cloudStt: {
+        preset: "openai",
+        fallbackToLocal: true,
+        presets: {
+          dashscope: {
+            baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            model: "qwen3-asr-flash",
+          },
+          openai: {
+            baseUrl: "https://api.openai.com/v1",
+            model: "gpt-4o-mini-transcribe",
+          },
+        },
+      },
+    });
+    expect(normalized.cloudStt).toEqual({
+      preset: "openai",
+      fallbackToLocal: true,
+      presets: {
+        dashscope: {
+          baseUrl: "wss://dashscope.aliyuncs.com/api-ws/v1",
+          model: "qwen3-asr-flash-realtime",
+        },
+        openai: {
+          baseUrl: "wss://api.openai.com/v1/realtime?intent=transcription",
+          model: "gpt-live-transcribe",
+        },
+      },
+    });
+    expect(normalized.terms).toEqual(base.terms);
+    expect(normalized.ttsEnabled).toBe(false);
+    expect(normalized.ttsProvider).toBe("edge_neural");
+  });
+
+  it("keeps valid settings when an unrelated stored field is malformed", () => {
+    const normalized = normalizeStoredVoiceConfig({
+      ...base,
+      language: "x",
+      terms: [{ term: "Voice" }],
+      cloudStt: { preset: "siliconflow" },
+    });
+    expect(normalized.cloudStt.preset).toBe("volcengine");
+    expect(normalized.terms).toEqual([{ term: "Voice" }]);
+    expect(normalized.ttsEnabled).toBe(false);
+    expect(normalized.language).toBe("auto");
+  });
+});
 
 describe("LocalVoiceManager remote-safe downloads & transcription", () => {
   const tempDirs: string[] = [];

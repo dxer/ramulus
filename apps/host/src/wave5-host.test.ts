@@ -633,9 +633,9 @@ describe("Wave 5 Host Backend", () => {
       body: JSON.stringify({
         sttProvider: "cloud_api",
         cloudStt: {
-          preset: "siliconflow",
+          preset: "openai",
           presets: {
-            siliconflow: { baseUrl: "https://private-stt.internal/v1", model: "FunAudioLLM/SenseVoiceSmall" },
+            openai: { baseUrl: "https://private-stt.internal/v1", model: "gpt-live-transcribe" },
           },
         },
         cloudSttApiKey: "pk-secret-route-key-8899",
@@ -666,7 +666,7 @@ describe("Wave 5 Host Backend", () => {
     expect(testRes.headers.get("cache-control")).toBe("no-store");
     const testJson = (await testRes.json()) as { ok: boolean; preset: string; model: string };
     expect(testJson.ok).toBe(true);
-    expect(testJson.preset).toBe("siliconflow");
+    expect(testJson.preset).toBe("openai");
 
     // Read-only device grant redacts key hint & custom baseUrl and cannot run cloud test.
     const ws = h.host.repo.workspaces()[0]!;
@@ -686,7 +686,7 @@ describe("Wave 5 Host Backend", () => {
     };
     const roStatus = await (await fetch(h.origin + VoiceRoutes.status, { headers: roHeaders })).json();
     expect(roStatus.cloudStt?.apiKeyHint).toBeNull();
-    expect(roStatus.cloudStt?.effectiveBaseUrl).toBe("https://api.siliconflow.cn/v1");
+    expect(roStatus.cloudStt?.effectiveBaseUrl).toBe("wss://api.openai.com/v1/realtime?intent=transcription");
     expect(roStatus.config?.cloudStt?.presets).toBeUndefined();
     const roTest = await fetch(h.origin + VoiceRoutes.testCloudStt, {
       method: "POST",

@@ -60,10 +60,10 @@ function status(terms: Array<{ term: string; aliases?: string[]; pronunciation?:
       ready: true,
       apiKeyHint: "pk-…1234",
       appIdConfigured: false,
-      configuredPresets: ["siliconflow"],
-      effectivePreset: "siliconflow",
-      effectiveBaseUrl: "https://api.siliconflow.cn/v1",
-      effectiveModel: "FunAudioLLM/SenseVoiceSmall",
+      configuredPresets: ["volcengine"],
+      effectivePreset: "volcengine",
+      effectiveBaseUrl: "wss://openspeech.bytedance.com/api/v3/speech-to-text/realtime",
+      effectiveModel: "seed-asr-realtime-2.5-261225",
     },
   };
 }
@@ -100,8 +100,8 @@ async function startVoiceHost() {
         JSON.stringify({
           ok: true,
           latencyMs: 88,
-          preset: reqBody.preset ?? "siliconflow",
-          model: reqBody.model ?? "FunAudioLLM/SenseVoiceSmall",
+          preset: reqBody.preset ?? "volcengine",
+          model: reqBody.model ?? "seed-asr-realtime-2.5-261225",
           message: "Connected (88 ms).",
         }),
       );
@@ -145,18 +145,18 @@ describe("voice CLI vocabulary maintenance", () => {
 
     const st = await runCli(["voice", "status"], env);
     expect(st.exitCode).toBe(EXIT_OK);
-    expect(st.stdout).toContain("Cloud:    ready (siliconflow · FunAudioLLM/SenseVoiceSmall)");
+    expect(st.stdout).toContain("Cloud:    ready (volcengine · seed-asr-realtime-2.5-261225)");
     expect(st.stdout).toContain("API Key:  pk-…1234");
 
     const test = await runCli(
-      ["voice", "cloud", "test", "--preset", "openai", "--model", "gpt-transcribe", "--json"],
+      ["voice", "cloud", "test", "--preset", "openai", "--model", "gpt-live-transcribe", "--json"],
       env,
     );
     expect(test.exitCode).toBe(EXIT_OK);
     expect(JSON.parse(test.stdout).data).toMatchObject({
       ok: true,
       preset: "openai",
-      model: "gpt-transcribe",
+      model: "gpt-live-transcribe",
       latencyMs: 88,
     });
   });

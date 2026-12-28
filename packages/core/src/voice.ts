@@ -31,9 +31,12 @@ export type VoiceDownloadMirror = z.infer<typeof VoiceDownloadMirror>;
 export const VoiceSttProvider = z.enum(["auto", "local_model", "cloud_api", "os_dictation"]);
 export type VoiceSttProvider = z.infer<typeof VoiceSttProvider>;
 
-export const CloudSttPresetId = z.enum(["siliconflow", "dashscope", "volcengine", "groq", "openai", "custom_openai"]);
+export const CloudSttPresetId = z.enum(["volcengine", "dashscope", "openai"]);
 export type CloudSttPresetId = z.infer<typeof CloudSttPresetId>;
-export const CloudSttProtocol = z.enum(["openai_transcriptions", "dashscope_qwen_asr", "volcengine_realtime"]);
+/** Presets retired after the Cloud Realtime STT contract was introduced. */
+export const RetiredCloudSttPresetId = z.enum(["siliconflow", "groq", "custom_openai"]);
+export type RetiredCloudSttPresetId = z.infer<typeof RetiredCloudSttPresetId>;
+export const CloudSttProtocol = z.enum(["volcengine_realtime", "dashscope_realtime", "openai_realtime"]);
 export type CloudSttProtocol = z.infer<typeof CloudSttProtocol>;
 
 export interface CloudSttPresetDef {
@@ -42,57 +45,41 @@ export interface CloudSttPresetDef {
   readonly defaultBaseUrl: string;
   readonly defaultModel: string;
   readonly cnDirect: boolean;
+  readonly supportsLanguage: boolean;
+  readonly streaming: true;
   readonly optionalAppId?: boolean;
   readonly suggestedModels: readonly string[];
 }
 export const CLOUD_STT_PRESETS: readonly CloudSttPresetDef[] = [
-  {
-    id: "siliconflow",
-    protocol: "openai_transcriptions",
-    defaultBaseUrl: "https://api.siliconflow.cn/v1",
-    defaultModel: "FunAudioLLM/SenseVoiceSmall",
-    cnDirect: true,
-    suggestedModels: ["FunAudioLLM/SenseVoiceSmall", "TeleAI/TeleSpeechASR"],
-  },
-  {
-    id: "dashscope",
-    protocol: "dashscope_qwen_asr",
-    defaultBaseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
-    defaultModel: "qwen3-asr-flash",
-    cnDirect: true,
-    suggestedModels: ["qwen3-asr-flash"],
-  },
   {
     id: "volcengine",
     protocol: "volcengine_realtime",
     defaultBaseUrl: "wss://openspeech.bytedance.com/api/v3/speech-to-text/realtime",
     defaultModel: "seed-asr-realtime-2.5-261225",
     cnDirect: true,
+    supportsLanguage: false,
+    streaming: true,
     suggestedModels: ["seed-asr-realtime-2.5-261225", "seed-asr-realtime-2.0"],
   },
   {
-    id: "groq",
-    protocol: "openai_transcriptions",
-    defaultBaseUrl: "https://api.groq.com/openai/v1",
-    defaultModel: "whisper-large-v3-turbo",
-    cnDirect: false,
-    suggestedModels: ["whisper-large-v3-turbo", "whisper-large-v3"],
+    id: "dashscope",
+    protocol: "dashscope_realtime",
+    defaultBaseUrl: "wss://dashscope.aliyuncs.com/api-ws/v1",
+    defaultModel: "qwen3-asr-flash-realtime",
+    cnDirect: true,
+    supportsLanguage: true,
+    streaming: true,
+    suggestedModels: ["qwen3-asr-flash-realtime", "fun-asr-realtime"],
   },
   {
     id: "openai",
-    protocol: "openai_transcriptions",
-    defaultBaseUrl: "https://api.openai.com/v1",
-    defaultModel: "gpt-transcribe",
+    protocol: "openai_realtime",
+    defaultBaseUrl: "wss://api.openai.com/v1/realtime?intent=transcription",
+    defaultModel: "gpt-live-transcribe",
     cnDirect: false,
-    suggestedModels: ["gpt-transcribe", "gpt-4o-mini-transcribe", "whisper-1"],
-  },
-  {
-    id: "custom_openai",
-    protocol: "openai_transcriptions",
-    defaultBaseUrl: "",
-    defaultModel: "",
-    cnDirect: false,
-    suggestedModels: [],
+    supportsLanguage: true,
+    streaming: true,
+    suggestedModels: ["gpt-live-transcribe"],
   },
 ] as const;
 export function getCloudSttPreset(id: CloudSttPresetId): CloudSttPresetDef {
@@ -340,7 +327,7 @@ export const DEFAULT_VOICE_TERMS: readonly VoiceTerm[] = [
 
 export const DictationChunk = z.object({
   session: z.string().uuid(),
-  index: z.number().int().min(0).max(512),
+  index: z.number().int().min(0).max(2048),
   final: z.boolean(),
   pcm: z.string().max(256000).base64(),
 });
@@ -349,11 +336,11 @@ export type DictationChunk = z.infer<typeof DictationChunk>;
 const CloudSttPresetOverride = z.object({ baseUrl: z.string().trim().optional(), model: z.string().trim().optional() });
 const CloudSttConfig = z
   .object({
-    preset: CloudSttPresetId.default("siliconflow"),
+    preset: CloudSttPresetId.default("volcengine"),
     fallbackToLocal: z.boolean().default(true),
     presets: z.partialRecord(CloudSttPresetId, CloudSttPresetOverride).optional(),
   })
-  .default({ preset: "siliconflow", fallbackToLocal: true });
+  .default({ preset: "volcengine", fallbackToLocal: true });
 const CloudSttConfigUpdate = z.object({
   preset: CloudSttPresetId.optional(),
   fallbackToLocal: z.boolean().optional(),

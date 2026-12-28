@@ -164,7 +164,7 @@ describe("Cloud STT masking & redaction", () => {
 });
 
 describe("Cloud STT protocol adapters (real local Mock HTTP & WS)", () => {
-  it("openai_transcriptions sends multipart file, Bearer auth, normalized language, and terms prompt", async () => {
+  it("openai_compat sends multipart file, Bearer auth, and normalized language", async () => {
     const mock = await startMockHttpServer(() => ({
       body: JSON.stringify({ text: "hello ramulus worktree", language: "en" }),
     }));
@@ -172,7 +172,7 @@ describe("Cloud STT protocol adapters (real local Mock HTTP & WS)", () => {
     const res = await transcribeWithCloudStt({
       preset: "openai",
       baseUrl: `${mock.baseUrl}/v1`,
-      model: "gpt-transcribe",
+      model: "gpt-live-transcribe",
       apiKey: "sk-proj-test-openai-key-1234",
       bytes: wav,
       mime: "audio/wav",
@@ -183,29 +183,29 @@ describe("Cloud STT protocol adapters (real local Mock HTTP & WS)", () => {
 
     expect(res.text).toBe("hello ramulus worktree");
     expect(res.preset).toBe("openai");
-    expect(res.model).toBe("gpt-transcribe");
+    expect(res.model).toBe("gpt-live-transcribe");
     expect(mock.requests).toHaveLength(1);
     const req = mock.requests[0]!;
     expect(req.url).toBe("/v1/audio/transcriptions");
     expect(req.headers.authorization).toBe("Bearer sk-proj-test-openai-key-1234");
     const bodyStr = req.body.toString("utf8");
     expect(bodyStr).toContain('name="model"');
-    expect(bodyStr).toContain("gpt-transcribe");
+    expect(bodyStr).toContain("gpt-live-transcribe");
     expect(bodyStr).toContain('name="language"');
     expect(bodyStr).toContain("\r\n\r\nzh\r\n");
-    expect(bodyStr).toContain('name="prompt"');
-    expect(bodyStr).toContain("Ramulus, Worktree");
+    expect(bodyStr).not.toContain('name=\"prompt\"');
+    expect(bodyStr).not.toContain("Ramulus, Worktree");
   });
 
-  it("openai_transcriptions omits language when set to auto", async () => {
+  it("openai_compat omits language when set to auto", async () => {
     const mock = await startMockHttpServer(() => ({
       body: JSON.stringify({ text: "auto detected" }),
     }));
     const res = await transcribeWithCloudStt({
-      preset: "groq",
-      baseUrl: `${mock.baseUrl}/openai/v1`,
-      model: "whisper-large-v3-turbo",
-      apiKey: "gsk_test_groq_key_1234",
+      preset: "openai",
+      baseUrl: `${mock.baseUrl}/v1`,
+      model: "gpt-live-transcribe",
+      apiKey: "sk-proj-test-openai-key-1234",
       bytes: createSilentProbeWav16k(400),
       mime: "audio/wav",
       language: "auto",
@@ -215,7 +215,7 @@ describe("Cloud STT protocol adapters (real local Mock HTTP & WS)", () => {
     expect(mock.requests[0]!.body.toString("utf8")).not.toContain('name="language"');
   });
 
-  it("dashscope_qwen_asr sends chat/completions input_audio data URI and asr_options", async () => {
+  it("dashscope_compat sends chat/completions input_audio data URI and asr_options", async () => {
     const mock = await startMockHttpServer(() => ({
       body: JSON.stringify({
         choices: [{ message: { content: [{ type: "text", text: "阿里云百炼语音测试" }] } }],
@@ -224,7 +224,7 @@ describe("Cloud STT protocol adapters (real local Mock HTTP & WS)", () => {
     const res = await transcribeWithCloudStt({
       preset: "dashscope",
       baseUrl: `${mock.baseUrl}/compatible-mode/v1`,
-      model: "qwen3-asr-flash",
+      model: "qwen3-asr-flash-realtime",
       apiKey: "sk-ws-dashscope-test-5678",
       bytes: createSilentProbeWav16k(400),
       mime: "audio/wav",
@@ -240,18 +240,18 @@ describe("Cloud STT protocol adapters (real local Mock HTTP & WS)", () => {
       messages: Array<{ role: string; content: unknown }>;
       asr_options: { enable_itn: boolean; language?: string };
     };
-    expect(payload.model).toBe("qwen3-asr-flash");
+    expect(payload.model).toBe("qwen3-asr-flash-realtime");
     expect(payload.asr_options).toEqual({ enable_itn: true, language: "zh" });
-    expect(payload.messages[0]).toEqual({ role: "system", content: "Ramulus" });
+    expect(payload.messages).toHaveLength(1);
     const userPart = (
-      payload.messages[1]!.content as Array<{ type: string; input_audio: { data: string; format: string } }>
+      payload.messages[0]!.content as Array<{ type: string; input_audio: { data: string; format: string } }>
     )[0]!;
     expect(userPart.type).toBe("input_audio");
     expect(userPart.input_audio.format).toBe("wav");
     expect(userPart.input_audio.data.startsWith("data:audio/wav;base64,")).toBe(true);
   });
 
-  it("dashscope_qwen_asr translates HTTP 400 Arrearage into cloud_stt_quota and redacts key", async () => {
+  it("dashscope_compat translates HTTP 400 Arrearage into cloud_stt_quota and redacts key", async () => {
     const secret = "sk-ws-sensitive-arrearage-key-9999";
     const mock = await startMockHttpServer(() => ({
       status: 400,
@@ -265,7 +265,7 @@ describe("Cloud STT protocol adapters (real local Mock HTTP & WS)", () => {
     const probe = await testCloudSttConnection({
       preset: "dashscope",
       baseUrl: `${mock.baseUrl}/compatible-mode/v1`,
-      model: "qwen3-asr-flash",
+      model: "qwen3-asr-flash-realtime",
       apiKey: secret,
     });
     expect(probe.ok).toBe(false);
@@ -311,6 +311,7 @@ describe("Cloud STT protocol adapters (real local Mock HTTP & WS)", () => {
     const appends = mockWs.receivedFrames.filter((f) => f.type === "input_audio_buffer.append");
     expect(appends.length).toBeGreaterThanOrEqual(2);
     expect(mockWs.receivedFrames.some((f) => f.type === "input_audio_buffer.commit")).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 20));
     expect(mockWs.receivedFrames.some((f) => f.type === "session.close")).toBe(true);
   });
 
@@ -355,20 +356,20 @@ describe("Cloud STT protocol adapters (real local Mock HTTP & WS)", () => {
         body: JSON.stringify({ error: { message: `status ${status}` } }),
       }));
       const res = await testCloudSttConnection({
-        preset: "siliconflow",
+        preset: "openai",
         baseUrl: `${mock.baseUrl}/v1`,
-        model: "FunAudioLLM/SenseVoiceSmall",
-        apiKey: "pk-test-key-1234",
+        model: "gpt-live-transcribe",
+        apiKey: "sk-proj-test-key-1234",
       });
       expect(res.ok).toBe(false);
       expect(res.code).toBe(expectedCode);
     }
 
     const badUrl = await testCloudSttConnection({
-      preset: "custom_openai",
+      preset: "openai",
       baseUrl: "not-a-valid-url",
-      model: "whisper-1",
-      apiKey: "sk-custom-key-1234",
+      model: "gpt-live-transcribe",
+      apiKey: "sk-proj-custom-key-1234",
     });
     expect(badUrl.ok).toBe(false);
     expect(badUrl.code).toBe("cloud_stt_invalid_url");
@@ -381,8 +382,8 @@ describe("LocalVoiceManager Cloud STT persistence, routing, terms & fallback", (
 
     manager.updateConfig({
       sttProvider: "cloud_api",
-      cloudStt: { preset: "siliconflow" },
-      cloudSttApiKey: "pk-siliconflow-secret-1111",
+      cloudStt: { preset: "openai" },
+      cloudSttApiKey: "sk-proj-openai-secret-1111",
     });
     manager.updateConfig({
       cloudStt: { preset: "volcengine" },
@@ -390,22 +391,22 @@ describe("LocalVoiceManager Cloud STT persistence, routing, terms & fallback", (
     });
 
     const kvRaw = JSON.stringify(repo.getKv("voice_config"));
-    expect(kvRaw).not.toContain("pk-siliconflow-secret-1111");
+    expect(kvRaw).not.toContain("sk-proj-openai-secret-1111");
     expect(kvRaw).not.toContain("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeee2222");
 
     const volcStatus = manager.getStatus().cloudStt!;
     expect(volcStatus.effectivePreset).toBe("volcengine");
     expect(volcStatus.ready).toBe(true);
     expect(volcStatus.apiKeyHint).toBe("aaaa…2222");
-    expect(volcStatus.configuredPresets).toEqual(["siliconflow", "volcengine"]);
+    expect(volcStatus.configuredPresets).toEqual(["volcengine", "openai"]);
 
-    // Switching back to siliconflow restores its saved key without re-entering.
-    manager.updateConfig({ cloudStt: { preset: "siliconflow" } });
+    // Switching back to OpenAI restores its saved key without re-entering.
+    manager.updateConfig({ cloudStt: { preset: "openai" } });
     const sfStatus = manager.getStatus().cloudStt!;
     expect(sfStatus.ready).toBe(true);
-    expect(sfStatus.apiKeyHint).toBe("pk-…1111");
+    expect(sfStatus.apiKeyHint).toBe("sk-proj-…1111");
 
-    // Clearing active preset key only clears siliconflow, keeping volcengine intact.
+    // Clearing active preset key only clears OpenAI, keeping volcengine intact.
     manager.updateConfig({ cloudSttApiKey: null });
     const clearedStatus = manager.getStatus().cloudStt!;
     expect(clearedStatus.configured).toBe(false);
@@ -417,8 +418,8 @@ describe("LocalVoiceManager Cloud STT persistence, routing, terms & fallback", (
     const { repo, vault, manager } = createVoiceTestEnv();
     manager.updateConfig({
       sttProvider: "cloud_api",
-      cloudStt: { preset: "siliconflow" },
-      cloudSttApiKey: "pk-old-secret-1111",
+      cloudStt: { preset: "openai" },
+      cloudSttApiKey: "sk-proj-old-secret-1111",
     });
 
     vi.spyOn(repo, "setKv").mockImplementationOnce(() => {
@@ -427,12 +428,12 @@ describe("LocalVoiceManager Cloud STT persistence, routing, terms & fallback", (
 
     expect(() =>
       manager.updateConfig({
-        cloudStt: { preset: "siliconflow" },
-        cloudSttApiKey: "pk-new-secret-9999",
+        cloudStt: { preset: "openai" },
+        cloudSttApiKey: "sk-proj-new-secret-9999",
       }),
     ).toThrow("host_kv write failed");
-    expect(vault.readInternalSecret("voice_cloud_stt", "apiKey:siliconflow")).toBe("pk-old-secret-1111");
-    expect(repo.getKv("voice_config")).toMatchObject({ cloudStt: { preset: "siliconflow" } });
+    expect(vault.readInternalSecret("voice_cloud_stt", "apiKey:openai")).toBe("sk-proj-old-secret-1111");
+    expect(repo.getKv("voice_config")).toMatchObject({ cloudStt: { preset: "openai" } });
   });
 
   it("rejects non-canonical Volcengine WAV input when converters are unavailable", async () => {
@@ -480,13 +481,13 @@ describe("LocalVoiceManager Cloud STT persistence, routing, terms & fallback", (
       sttProvider: "cloud_api",
       terms: [{ term: "Ramulus", aliases: ["ramulas"] }],
       cloudStt: {
-        preset: "siliconflow",
+        preset: "openai",
         fallbackToLocal: false,
         presets: {
-          siliconflow: { baseUrl: `${mock.baseUrl}/v1`, model: "FunAudioLLM/SenseVoiceSmall" },
+          openai: { baseUrl: `${mock.baseUrl}/v1`, model: "gpt-live-transcribe" },
         },
       },
-      cloudSttApiKey: "pk-live-test-key-4321",
+      cloudSttApiKey: "sk-proj-live-test-key-4321",
     });
 
     const result = await manager.transcribeAudio({
@@ -495,13 +496,13 @@ describe("LocalVoiceManager Cloud STT persistence, routing, terms & fallback", (
     });
     expect(result.engine).toBe("cloud_api");
     expect(result.modelId).toBeNull();
-    expect(result.cloudProvider).toBe("siliconflow");
-    expect(result.cloudModel).toBe("FunAudioLLM/SenseVoiceSmall");
+    expect(result.cloudProvider).toBe("openai");
+    expect(result.cloudModel).toBe("gpt-live-transcribe");
     expect(result.text).toBe("open Ramulus workbench");
 
     const testResult = await manager.testCloudStt({});
     expect(testResult.ok).toBe(true);
-    expect(testResult.preset).toBe("siliconflow");
+    expect(testResult.preset).toBe("openai");
   });
 
   it("uses cloud STT in auto mode when no local model is installed", async () => {
@@ -513,7 +514,7 @@ describe("LocalVoiceManager Cloud STT persistence, routing, terms & fallback", (
       sttProvider: "auto",
       cloudStt: {
         preset: "openai",
-        presets: { openai: { baseUrl: `${mock.baseUrl}/v1`, model: "gpt-transcribe" } },
+        presets: { openai: { baseUrl: `${mock.baseUrl}/v1`, model: "gpt-live-transcribe" } },
       },
       cloudSttApiKey: "sk-proj-auto-mode-key-5678",
     });
@@ -565,11 +566,11 @@ describe("LocalVoiceManager Cloud STT persistence, routing, terms & fallback", (
       sttProvider: "cloud_api",
       activeModelId: "sensevoice-small-int8",
       cloudStt: {
-        preset: "siliconflow",
+        preset: "openai",
         fallbackToLocal: true,
-        presets: { siliconflow: { baseUrl: `${failingMock.baseUrl}/v1`, model: "FunAudioLLM/SenseVoiceSmall" } },
+        presets: { openai: { baseUrl: `${failingMock.baseUrl}/v1`, model: "gpt-live-transcribe" } },
       },
-      cloudSttApiKey: "pk-fallback-test-key-1234",
+      cloudSttApiKey: "sk-proj-fallback-test-key-1234",
     });
 
     const fallbackRes = await manager.transcribeAudio({

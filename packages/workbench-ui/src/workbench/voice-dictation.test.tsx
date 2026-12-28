@@ -39,7 +39,7 @@ function makeVoiceStatus(overrides: Partial<LocalVoiceStatus> = {}): LocalVoiceS
       ttsLocalModelId: "kokoro-int8-multi-lang-v1_1",
       ttsLocalSpeakerId: 3,
       ttsVoice: null,
-      cloudStt: { preset: "siliconflow", fallbackToLocal: true },
+      cloudStt: { preset: "volcengine", fallbackToLocal: true },
     },
     models: [
       {

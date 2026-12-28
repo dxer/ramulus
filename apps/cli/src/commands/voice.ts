@@ -2,6 +2,7 @@
 
 import type { HostClient } from "@ramulus/client";
 import {
+  CLOUD_STT_PRESETS,
   CloudSttPresetId,
   CloudSttTestRequest,
   DEFAULT_VOICE_TERMS,
@@ -18,6 +19,9 @@ import { CliError, EXIT_AUTH, EXIT_NOT_FOUND, EXIT_USAGE } from "../framework/en
 import type { CommandRegistry } from "../framework/registry.ts";
 import { cliText } from "../i18n.ts";
 import { checked, invalid, management, switches, values } from "./manage.ts";
+
+const CLOUD_STT_PRESET_CHOICES = CLOUD_STT_PRESETS.map((preset) => preset.id).join("|");
+const CLOUD_STT_MODEL_CHOICES = CLOUD_STT_PRESETS.flatMap((preset) => preset.suggestedModels).join("|");
 
 function formatTerm(term: {
   term: string;
@@ -182,14 +186,18 @@ export function registerVoiceCommands(registry: CommandRegistry): void {
     family: "voice",
     subcommand: "cloud test",
     flags: [
-      { name: "preset", type: "string", description: "Cloud STT preset ID override" },
+      {
+        name: "preset",
+        type: "string",
+        description: `Realtime Cloud STT preset (${CLOUD_STT_PRESET_CHOICES})`,
+      },
       { name: "base-url", type: "string", description: "Base URL override" },
-      { name: "model", type: "string", description: "Model ID override" },
+      { name: "model", type: "string", description: `Realtime model ID (${CLOUD_STT_MODEL_CHOICES})` },
       { name: "api-key", type: "string", description: "Unsaved API key override (never logged)" },
       { name: "app-id", type: "string", description: "Optional App ID override" },
     ],
     summary: "Test Cloud STT connectivity using a 400 ms silent probe",
-    usage: "ramulus voice cloud test [--preset <id>] [--base-url <url>] [--model <id>] [--api-key <key>]",
+    usage: `ramulus voice cloud test [--preset <${CLOUD_STT_PRESET_CHOICES}>] [--base-url <url>] [--model <id>] [--api-key <key>]`,
     operatorOnly: true,
     handler: async ({ parsed, env }) => {
       requireOperatorMode(env);

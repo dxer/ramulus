@@ -796,8 +796,7 @@ export function VoiceSettingsPage({
   const activeSttLanguage: "zh" | "en" =
     config.language === "en" ? "en" : config.language === "zh" ? "zh" : locale.startsWith("en") ? "en" : "zh";
   const activeCloudPreset = getCloudSttPreset(config.cloudStt.preset);
-  const cloudSupportsLanguage = activeCloudPreset.protocol !== "volcengine_realtime";
-  const cloudHasEnglishBias = activeCloudPreset.protocol === "openai_transcriptions";
+  const cloudSupportsLanguage = activeCloudPreset.supportsLanguage;
   const localSupportsLanguage =
     activeSttModel?.id === "sensevoice-small-int8" || config.sttProvider === "os_dictation";
 
@@ -1078,7 +1077,7 @@ export function VoiceSettingsPage({
                 apiKeyInputRef={cloudKeyInputRef}
                 baseUrlInputRef={cloudBaseUrlInputRef}
                 draftRef={cloudDraftRef}
-                languageRow={cloudSupportsLanguage ? renderLanguageRow(cloudHasEnglishBias) : null}
+                languageRow={cloudSupportsLanguage ? renderLanguageRow(false) : null}
                 vocabularyRow={vocabularyRow}
               />
             ) : (
