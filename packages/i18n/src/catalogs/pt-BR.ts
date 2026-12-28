@@ -8370,7 +8370,8 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "voice.cloud.regionCn": "Mainland China",
   "voice.cloud.regionIntl": "Singapore / International",
   "voice.cloud.fallbackToLocal": "Fall back to local model on failure",
-  "voice.cloud.fallbackToLocalSub": "Alterna automaticamente para o modelo local offline quando o serviço externo falhar.",
+  "voice.cloud.fallbackToLocalSub":
+    "Alterna automaticamente para o modelo local offline quando o serviço externo falhar.",
   "voice.cloud.providerSheetSub": "Escolha um provedor para configurar chave API, endereço e modelo.",
   "voice.cloud.restoreAddress": "Restore default address",
   "voice.cloud.savedKey": "Saved key",

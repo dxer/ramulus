@@ -8199,7 +8199,8 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "voice.cloud.regionCn": "Mainland China",
   "voice.cloud.regionIntl": "Singapore / International",
   "voice.cloud.fallbackToLocal": "Fall back to local model on failure",
-  "voice.cloud.fallbackToLocalSub": "Автоматически переключается на локальную офлайн-модель при недоступности внешнего сервиса.",
+  "voice.cloud.fallbackToLocalSub":
+    "Автоматически переключается на локальную офлайн-модель при недоступности внешнего сервиса.",
   "voice.cloud.providerSheetSub": "Выберите провайдера для настройки API-ключа, адреса и модели.",
   "voice.cloud.restoreAddress": "Restore default address",
   "voice.cloud.savedKey": "Saved key",

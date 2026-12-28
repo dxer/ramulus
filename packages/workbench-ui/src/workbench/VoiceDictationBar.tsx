@@ -92,9 +92,9 @@ export function VoiceDictationBar({
   useLayoutEffect(() => {
     const caption = captionRef.current;
     if (!caption || !voice.interimText) return;
-    if (!compact) caption.scrollLeft = caption.scrollWidth;
+    caption.scrollLeft = caption.scrollWidth;
     caption.scrollTop = caption.scrollHeight;
-  }, [voice.interimText, compact]);
+  }, [voice.interimText]);
 
   if (voice.phase === "idle") return null;
 
@@ -112,7 +112,8 @@ export function VoiceDictationBar({
         ? t("chat.dictateTranscribingHost", { host: voice.targetHostName })
         : t("chat.dictateTranscribing")
       : isListening
-        ? voice.interimText || (voice.silenceWarning ? t("chat.dictateSilenceHint") : t("chat.dictating"))
+        ? voice.interimText ||
+          (voice.silenceWarning ? t("chat.dictateSilenceHint") : voice.isStreaming ? "" : t("chat.dictating"))
         : (voice.error?.message ?? "");
 
   const doneLabel = voice.mode === "os_dictation" ? t("chat.dictateStop") : t("chat.dictateDone");
@@ -147,7 +148,15 @@ export function VoiceDictationBar({
       >
         {showCaption ? (
           <div className={`voice-dock-caption${voice.interimText ? " is-interim" : ""}`}>
-            <span ref={captionRef} className="voice-dock-caption-text">
+            <span
+              ref={captionRef}
+              className={`voice-dock-caption-text${voice.interimText ? " voice-dock-text is-interim" : ""}`}
+              style={
+                voice.interimText
+                  ? { overflowX: "auto", overflowY: "hidden", whiteSpace: "nowrap", textOverflow: "clip" }
+                  : undefined
+              }
+            >
               {statusText}
             </span>
           </div>
@@ -225,7 +234,14 @@ export function VoiceDictationBar({
         }}
       />
 
-      <div className="voice-dock-lead">
+      <div
+        className="voice-dock-lead"
+        style={
+          isListening && voice.isStreaming && !voice.interimText && !voice.silenceWarning
+            ? { borderInlineEnd: "none", paddingInlineEnd: 0 }
+            : undefined
+        }
+      >
         {isListening ? (
           <>
             <span className="voice-pulse-dot" aria-hidden="true" />
@@ -246,9 +262,19 @@ export function VoiceDictationBar({
         )}
       </div>
 
-      <span ref={captionRef} className={`voice-dock-text${isListening && voice.interimText ? " is-interim" : ""}`}>
-        {statusText}
-      </span>
+      {statusText ? (
+        <span
+          ref={captionRef}
+          className={`voice-dock-text${isListening && voice.interimText ? " is-interim" : ""}`}
+          style={
+            isListening && voice.interimText
+              ? { overflowX: "auto", overflowY: "hidden", whiteSpace: "nowrap", textOverflow: "clip" }
+              : undefined
+          }
+        >
+          {statusText}
+        </span>
+      ) : null}
 
       {!isError && targetBadge ? (
         <span className="voice-dock-target" title={targetBadge}>

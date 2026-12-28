@@ -23,6 +23,7 @@ import {
   startWavRecorder,
   type WavRecorderHandle,
 } from "./audio-wav.ts";
+import { startCloudLiveDictation } from "./cloud-live-dictation.ts";
 import { type IncrementalDictation, startIncrementalDictation } from "./incremental-dictation.ts";
 import { startLiveDictation } from "./live-dictation.ts";
 import { useStreamHidden } from "./use-now.ts";
@@ -93,6 +94,7 @@ export interface VoiceDictationController {
   elapsedMs: number;
   meter: ReturnType<typeof createVoiceMeter>;
   interimText: string;
+  isStreaming: boolean;
   bargeInActive: boolean;
   silenceWarning: boolean;
   error: VoiceDictationErrorState | null;
@@ -347,6 +349,7 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
   const [elapsedMs, setElapsedMs] = useState(0);
   const [meter] = useState(createVoiceMeter);
   const [interimText, setInterimText] = useState("");
+  const [isStreaming, setIsStreaming] = useState(false);
   const [bargeInActive, setBargeInActive] = useState(false);
   const [silenceWarning, setSilenceWarning] = useState(false);
   const [error, setError] = useState<VoiceDictationErrorState | null>(null);
@@ -576,6 +579,7 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
   const resetVisuals = useCallback(() => {
     meter.update();
     setInterimText("");
+    setIsStreaming(false);
     setBargeInActive(false);
     setSilenceWarning(false);
   }, [meter]);
@@ -1396,6 +1400,7 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
               listeningSinceRef.current = Date.now();
               attachTrackEndedGuard(stream, sessionId);
               setMode("host_stream");
+              setIsStreaming(true);
               setPhase("listening");
               triggerHaptic(api.platform, api.ui, "selection");
               settle(true);
@@ -1418,7 +1423,20 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
 
       if (wavRec) {
         const model = plan.readiness.activeModel;
-        if (
+        if (plan.readiness.usesCloud && plan.candidate.client.previewVoiceDictation) {
+          const show = (text: string) => {
+            if (mountedRef.current && sessionSeqRef.current === sessionId) setInterimText(text);
+          };
+          const cloudDictation = startCloudLiveDictation({
+            client: plan.candidate.client,
+            language,
+            provider: plan.readiness.cloudPreset ?? "volcengine",
+            model: plan.readiness.cloudModel ?? "cloud",
+            show,
+          });
+          dictationRef.current = cloudDictation;
+          if (cloudDictation) setIsStreaming(true);
+        } else if (
           !plan.readiness.usesCloud &&
           plan.status.incrementalDictation &&
           (!plan.status.livePreviewReady || plan.status.config.livePreview !== false) &&
@@ -1429,9 +1447,10 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
             if (mountedRef.current && sessionSeqRef.current === sessionId) setInterimText(text);
           };
           const live = plan.status.livePreviewReady && /^(auto|zh|en)(-|$)/i.test(language);
+          const liveDictation = live ? startLiveDictation(plan.candidate.client, language, model.id, show) : null;
           dictationRef.current =
-            (live ? startLiveDictation(plan.candidate.client, language, model.id, show) : null) ??
-            startIncrementalDictation(plan.candidate.client, language, model.id, show);
+            liveDictation ?? startIncrementalDictation(plan.candidate.client, language, model.id, show);
+          if (liveDictation) setIsStreaming(true);
         }
         hasRealMeterRef.current = true;
         wavRecorderRef.current = wavRec;
@@ -2001,6 +2020,7 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
     elapsedMs,
     meter,
     interimText,
+    isStreaming,
     bargeInActive,
     silenceWarning,
     error,
