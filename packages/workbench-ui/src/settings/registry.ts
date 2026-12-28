@@ -782,6 +782,13 @@ export const SETTING_ITEMS: readonly SettingItemDef[] = [
     ],
   },
   {
+    id: "general.autoExpandToolGroups",
+    page: "general",
+    label: "set.general.autoExpandToolGroups",
+    scope: "synced",
+    keywords: ["expand", "collapse", "running", "tools", "steps", "展开", "收起", "执行", "工具组", "步骤", "聚合"],
+  },
+  {
     id: "general.collapseCompletedWork",
     page: "general",
     label: "set.general.collapseCompletedWork",

@@ -4647,6 +4647,9 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
     "Reutilize o painel ao lado da conversa para arquivos e diferenças. As divisões manuais são mantidas.",
   "set.general.openModeTabSub": "Abre abas no painel atual; divide apenas quando acionado manualmente.",
   "set.general.conversation": "Conversa",
+  "set.general.autoExpandToolGroups": "Expandir grupos de ferramentas em execução",
+  "set.general.autoExpandToolGroupsSub":
+    "Os grupos se recolhem ao terminar, exceto quando você os abriu manualmente ou está lendo uma etapa.",
   "set.general.collapseCompletedWork": "Recolher as etapas ao concluir",
   "set.general.collapseCompletedWorkSub":
     "Agrupa o progresso e as etapas em um resumo expansível acima da resposta final.",

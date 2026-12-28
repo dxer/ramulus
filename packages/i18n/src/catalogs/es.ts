@@ -4671,6 +4671,9 @@ export const es: Record<keyof typeof zhCN, string> = {
   "set.general.openModeTabSub":
     "Abre las pestañas en el panel actual; solo divide la vista cuando se activa manualmente.",
   "set.general.conversation": "Conversación",
+  "set.general.autoExpandToolGroups": "Expandir grupos de herramientas en ejecución",
+  "set.general.autoExpandToolGroupsSub":
+    "Cada grupo se contrae al terminar, salvo si lo abriste manualmente o estás leyendo un paso.",
   "set.general.collapseCompletedWork": "Contraer los pasos al terminar",
   "set.general.collapseCompletedWorkSub":
     "Agrupa los avances y los pasos en un resumen desplegable sobre la respuesta final.",

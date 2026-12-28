@@ -4709,6 +4709,9 @@ export const en: Record<keyof typeof zhCN, string> = {
     "Open files, diffs and related items beside the conversation. Reuse that pane and preserve manual splits.",
   "set.general.openModeTabSub": "Opens tabs in the current pane; splits only when triggered manually.",
   "set.general.conversation": "Conversation",
+  "set.general.autoExpandToolGroups": "Auto-expand running tool groups",
+  "set.general.autoExpandToolGroupsSub":
+    "Groups collapse when they finish unless you opened them manually or are reading a step.",
   "set.general.collapseCompletedWork": "Collapse work after completion",
   "set.general.collapseCompletedWorkSub":
     "Group progress updates and steps into one expandable summary above the final reply.",

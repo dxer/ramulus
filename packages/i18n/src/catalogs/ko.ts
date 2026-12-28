@@ -4533,6 +4533,9 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "set.general.openModeSplitSub": "대화 옆에 파일과 변경 사항을 열고 창을 다시 사용합니다. 수동 분할은 유지합니다.",
   "set.general.openModeTabSub": "현재 패널에 새 탭으로 열며, 수동으로 실행할 때만 화면을 분할합니다.",
   "set.general.conversation": "대화",
+  "set.general.autoExpandToolGroups": "실행 중인 도구 그룹 자동 펼치기",
+  "set.general.autoExpandToolGroupsSub":
+    "실행이 끝나면 그룹이 접힙니다. 직접 펼쳤거나 단계를 확인 중인 그룹은 열린 상태로 유지됩니다.",
   "set.general.collapseCompletedWork": "완료 후 작업 과정 접기",
   "set.general.collapseCompletedWorkSub": "진행 상황과 작업 단계를 최종 답변 위에 펼쳐 볼 수 있는 요약으로 묶습니다.",
   "set.general.closeTabsOnArchive": "보관 시 대화 탭 닫기",

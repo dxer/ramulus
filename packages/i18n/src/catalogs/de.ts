@@ -4679,6 +4679,9 @@ export const de: Record<keyof typeof zhCN, string> = {
     "Dateien und Änderungen neben dem Chat öffnen. Den Bereich wiederverwenden und manuelle Teilungen beibehalten.",
   "set.general.openModeTabSub": "Öffnet Tabs im aktuellen Bereich; geteilt wird nur bei manueller Auslösung.",
   "set.general.conversation": "Unterhaltung",
+  "set.general.autoExpandToolGroups": "Laufende Werkzeuggruppen automatisch aufklappen",
+  "set.general.autoExpandToolGroupsSub":
+    "Nach Abschluss bleiben nur Gruppen offen, die du selbst geöffnet hast oder in denen du gerade einen Schritt liest.",
   "set.general.collapseCompletedWork": "Arbeitsschritte nach Abschluss einklappen",
   "set.general.collapseCompletedWorkSub":
     "Fortschrittsmeldungen und Schritte in einer aufklappbaren Übersicht über der letzten Antwort bündeln.",
