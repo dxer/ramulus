@@ -1228,7 +1228,7 @@ describe("Wave 5 Voice, MCP Bundles, Usage, and Data Portability methods", () =>
     ttsLocalSpeakerId: 3,
     ttsVoice: null,
     cloudStt: {
-      preset: "siliconflow" as const,
+      preset: "volcengine" as const,
       fallbackToLocal: true,
     },
   };
@@ -1324,8 +1324,8 @@ describe("Wave 5 Voice, MCP Bundles, Usage, and Data Portability methods", () =>
           return Response.json({
             ok: true,
             latencyMs: 120,
-            preset: "siliconflow",
-            model: "FunAudioLLM/SenseVoiceSmall",
+            preset: "volcengine",
+            model: "seed-asr-realtime-2.5-261225",
             message: "Connected (120 ms).",
           });
         }
@@ -1372,11 +1372,11 @@ describe("Wave 5 Voice, MCP Bundles, Usage, and Data Portability methods", () =>
     });
 
     await expect(client.getVoiceStatus!()).resolves.toEqual(sampleVoiceStatus);
-    await expect(client.testCloudStt!({ preset: "siliconflow" })).resolves.toEqual({
+    await expect(client.testCloudStt!({ preset: "volcengine" })).resolves.toEqual({
       ok: true,
       latencyMs: 120,
-      preset: "siliconflow",
-      model: "FunAudioLLM/SenseVoiceSmall",
+      preset: "volcengine",
+      model: "seed-asr-realtime-2.5-261225",
       message: "Connected (120 ms).",
     });
     await expect(client.prepareVoiceDictation!()).resolves.toBe(true);
