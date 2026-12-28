@@ -774,4 +774,50 @@ describe("CloudRealtimeSessionStore and Host Cloud preview", () => {
       await mock.close();
     }
   });
+
+  it("discards a live Cloud session and closes its upstream WebSocket", async () => {
+    const mock = await startMockCloudPreviewServer();
+    const dir = mkdtempSync(join(tmpdir(), "ramulus-cloud-preview-discard-"));
+    const db = openDb(join(dir, "host.db"));
+    const repo = new Repo(db, () => ({ unavailable: null, git: null, branch: null, primary: true, worktree: false }));
+    const vault = new SecretVault(dir, "host-preview-discard", repo, { ...process.env, RAMULUS_VAULT_KEYCHAIN: "off" });
+    const manager = new LocalVoiceManager({ repo, vault, modelsDir: join(dir, "models"), autoInstallRuntime: false });
+    const session = crypto.randomUUID();
+    const signal = new AbortController().signal;
+    try {
+      manager.updateConfig({
+        sttProvider: "cloud_api",
+        cloudStt: {
+          preset: "openai",
+          fallbackToLocal: false,
+          presets: { openai: { baseUrl: mock.baseUrl, model: "gpt-live-transcribe" } },
+        },
+        cloudSttApiKey: "sk-proj-preview-discard-1234",
+      });
+      await manager.previewDictation(
+        "owner-discard",
+        { session, index: 0, final: false, pcm: Buffer.alloc(32).toString("base64") },
+        signal,
+      );
+      await vi.waitFor(() =>
+        expect(mock.frames.some((frame) => frame.type === "input_audio_buffer.append")).toBe(true),
+      );
+
+      manager.discardPreview("owner-discard", session);
+      await vi.waitFor(() => expect(mock.closedSockets).toBe(1));
+      await expect(
+        manager.previewDictation(
+          "owner-discard",
+          { session, index: 1, final: false, pcm: Buffer.alloc(32).toString("base64") },
+          signal,
+        ),
+      ).rejects.toMatchObject({ code: "preview_expired" });
+    } finally {
+      await manager.close();
+      vault.close();
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+      await mock.close();
+    }
+  });
 });

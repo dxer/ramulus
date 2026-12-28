@@ -333,6 +333,10 @@ export const DictationChunk = z.object({
 });
 export type DictationChunk = z.infer<typeof DictationChunk>;
 
+/** Cancels a live preview without sending another audio delta. */
+export const DictationPreviewDiscard = z.object({ session: z.string().uuid() });
+export type DictationPreviewDiscard = z.infer<typeof DictationPreviewDiscard>;
+
 const CloudSttPresetOverride = z.object({ baseUrl: z.string().trim().optional(), model: z.string().trim().optional() });
 const CloudSttConfig = z
   .object({
@@ -678,6 +682,7 @@ export const LOCAL_TTS_MODELS: readonly LocalTtsModelSpec[] = [
 
 export const VoiceRoutes = {
   preview: "/api/voice/preview",
+  discardPreview: "/api/voice/preview/discard",
   prepare: "/api/voice/prepare",
   status: "/api/voice/status",
   config: "/api/voice/config",

@@ -66,6 +66,7 @@ import {
   DataPortabilityRoutes,
   type DeviceGrant,
   DictationChunk,
+  DictationPreviewDiscard,
   DirectIceBatch,
   DirectOffer,
   decodeTerminalClientPacket,
@@ -10423,14 +10424,24 @@ export function createApp(
     }
     return null;
   };
+  const voiceOwner = (c: Context<HostEnv>) => c.get("access")?.authorityId ?? "local-operator";
   app.post(VoiceRoutes.preview, limitBody(260000), async (c) => {
     const denied = requireTranscription(c);
     if (denied) return denied;
     const parsed = DictationChunk.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return fail(c, 400, "invalid", "Invalid preview audio");
-    const text = await host.voice.previewDictation(grantOf(c)?.id ?? "local", parsed.data, c.req.raw.signal);
+    const text = await host.voice.previewDictation(voiceOwner(c), parsed.data, c.req.raw.signal);
     c.header("cache-control", "no-store");
     return c.json({ text });
+  });
+  app.post(VoiceRoutes.discardPreview, limitBody(CONTROL_BODY_BYTES), async (c) => {
+    const denied = requireTranscription(c);
+    if (denied) return denied;
+    const parsed = DictationPreviewDiscard.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return fail(c, 400, "invalid", "Invalid preview discard request");
+    host.voice.discardPreview(voiceOwner(c), parsed.data.session);
+    c.header("cache-control", "no-store");
+    return c.json({ ok: true });
   });
   app.post(VoiceRoutes.prepare, limitBody(CONTROL_BODY_BYTES), async (c) => {
     const denied = requireTranscription(c);

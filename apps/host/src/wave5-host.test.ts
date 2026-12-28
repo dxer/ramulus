@@ -647,6 +647,23 @@ describe("Wave 5 Host Backend", () => {
     expect(h.host.voice.getConfig().terms).toEqual(large);
   });
 
+  it("discards a preview through the authenticated owner route", async () => {
+    const h = await startHarness();
+    const session = crypto.randomUUID();
+    const discard = vi.spyOn(h.host.voice, "discardPreview").mockImplementation(() => {});
+    const response = await fetch(h.origin + VoiceRoutes.discardPreview, {
+      method: "POST",
+      headers: { ...h.operator, "content-type": "application/json" },
+      body: JSON.stringify({ session }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.json()).toEqual({ ok: true });
+    expect(discard).toHaveBeenCalledOnce();
+    expect(discard).toHaveBeenCalledWith("local-operator", session);
+  });
+
   it("serves Cloud STT config/test routes with no-store, read-only redaction, and v4 Accept downgrade", async () => {
     const cloud = await startMockCloudSttServer();
     const h = await startHarness();

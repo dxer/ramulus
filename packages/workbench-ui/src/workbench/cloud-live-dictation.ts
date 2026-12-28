@@ -30,6 +30,7 @@ function createSessionId(): string | null {
  */
 export function startCloudLiveDictation(options: CloudLiveDictationOptions): IncrementalDictation | null {
   const send = options.client.previewVoiceDictation;
+  const discard = options.client.discardVoicePreview;
   const session = createSessionId();
   if (!send || !session) return null;
 
@@ -105,6 +106,13 @@ export function startCloudLiveDictation(options: CloudLiveDictationOptions): Inc
     cancel() {
       finished = true;
       controller.abort();
+      if (discard) {
+        try {
+          void discard(session).catch(() => {});
+        } catch {
+          // Cleanup is best effort and must not change the AbortController contract.
+        }
+      }
     },
   };
 }
