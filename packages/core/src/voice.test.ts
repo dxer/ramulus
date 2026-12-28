@@ -50,3 +50,59 @@ describe("voice vocabulary contracts", () => {
     expect(VOICE_ASR_HOTWORDS_MAX).toBe(64);
   });
 });
+
+import { Buffer } from "node:buffer";
+import {
+  CLOUD_STT_PRESETS,
+  CloudSttTestRequest,
+  CloudSttTestResult,
+  VOICE_ACCEPT_HEADER,
+  VOICE_VOCABULARY_ACCEPT,
+  VoiceConfig,
+  VoiceConfigUpdate,
+} from "./voice.ts";
+
+describe("cloud STT contracts", () => {
+  it("matches all six presets and defaults", () => {
+    expect(CLOUD_STT_PRESETS.map((p) => p.id)).toEqual([
+      "siliconflow",
+      "dashscope",
+      "volcengine",
+      "groq",
+      "openai",
+      "custom_openai",
+    ]);
+    expect(CLOUD_STT_PRESETS[0]?.defaultModel).toBe("FunAudioLLM/SenseVoiceSmall");
+    expect(CLOUD_STT_PRESETS[4]?.defaultModel).toBe("gpt-transcribe");
+    expect(CLOUD_STT_PRESETS[2]?.optionalAppId).toBeUndefined();
+    expect(VoiceConfig.parse({}).cloudStt).toEqual({ preset: "siliconflow", fallbackToLocal: true });
+  });
+  it("keeps secrets write-only", () => {
+    const parsed = VoiceConfig.parse({ cloudSttApiKey: "secret", cloudSttAppId: "app" });
+    expect(parsed).not.toHaveProperty("cloudSttApiKey");
+    expect(parsed).not.toHaveProperty("cloudSttAppId");
+    expect(VoiceConfigUpdate.parse({ cloudSttApiKey: "secret", cloudSttAppId: null })).toMatchObject({
+      cloudSttApiKey: "secret",
+      cloudSttAppId: null,
+    });
+  });
+  it("preserves partial cloud STT updates without defaults", () => {
+    expect(VoiceConfigUpdate.parse({ cloudStt: { fallbackToLocal: false } }).cloudStt).toEqual({
+      fallbackToLocal: false,
+    });
+    expect(
+      VoiceConfigUpdate.safeParse({ cloudStt: { presets: { siliconflow: { model: "TeleAI/TeleSpeechASR" } } } })
+        .success,
+    ).toBe(true);
+  });
+  it("validates test request and result", () => {
+    expect(CloudSttTestRequest.parse({ preset: "openai", apiKey: "draft" }).preset).toBe("openai");
+    expect(
+      CloudSttTestResult.parse({ ok: true, latencyMs: 12, preset: "openai", model: "whisper-1", message: "ok" }).ok,
+    ).toBe(true);
+  });
+  it("keeps the CORS Accept header within 128 bytes and includes vocabulary", () => {
+    expect(Buffer.byteLength(VOICE_ACCEPT_HEADER, "utf8")).toBeLessThanOrEqual(128);
+    expect(VOICE_ACCEPT_HEADER.includes(VOICE_VOCABULARY_ACCEPT)).toBe(true);
+  });
+});

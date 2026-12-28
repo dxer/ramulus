@@ -299,6 +299,8 @@ function shortModelName(modelId: string | null | undefined): string | null {
   if (modelId === "x-asr-160ms") return "X-ASR";
   if (modelId === "qwen3-asr-0.6b") return "Qwen3-ASR";
   if (modelId === "sensevoice-small-int8") return "SenseVoice";
+  const slash = modelId.lastIndexOf("/");
+  if (slash >= 0 && slash < modelId.length - 1) return modelId.slice(slash + 1);
   return modelId;
 }
 
@@ -595,7 +597,13 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
       hasBrowserSpeech: Boolean(getBrowserSpeechRecognitionCtor(api.platform.kind)),
     })
       .then((plan) => {
-        if (!retired && plan.kind === "host_model" && plan.candidate.local && plan.status.incrementalDictation) {
+        if (
+          !retired &&
+          plan.kind === "host_model" &&
+          !plan.readiness.usesCloud &&
+          plan.candidate.local &&
+          plan.status.incrementalDictation
+        ) {
           return plan.candidate.client.prepareVoiceDictation?.();
         }
       })
@@ -999,11 +1007,13 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
         return;
       }
 
-      if (streaming && computerSessionIdRef.current && plan.status.incrementalDictation) {
+      if (streaming && !plan.readiness.usesCloud && computerSessionIdRef.current && plan.status.incrementalDictation) {
         // Start the same worker used by incremental dictation during mic setup.
         void plan.candidate.client.prepareVoiceDictation?.().catch(() => {});
       }
-      const modelLabel = shortModelName(plan.readiness.activeModel?.id);
+      const modelLabel = plan.readiness.usesCloud
+        ? shortModelName(plan.readiness.cloudModel)
+        : shortModelName(plan.readiness.activeModel?.id);
       const language = plan.readiness.language || "auto";
       setTargetHostName(plan.candidate.label || null);
       setTargetModelLabel(modelLabel);
@@ -1083,7 +1093,8 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
 
       // Optional streaming WebSocket mode (`/api/voice/stream`) for real-time interim text + <100ms voice barge-in.
       // Automatically falls back to offline WAV / MediaRecorder if WS is unavailable or fails handshake.
-      if (streaming && canUseWav) {
+      // Skip local Sherpa streaming when Cloud STT is active (unless live computer barge-in requires local WS).
+      if (streaming && canUseWav && (!plan.readiness.usesCloud || Boolean(computerSessionIdRef.current))) {
         const wsUrl = buildVoiceStreamWsUrl(plan.candidate, {
           language,
           computerSessionId: computerSessionIdRef.current,
@@ -1408,6 +1419,7 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
       if (wavRec) {
         const model = plan.readiness.activeModel;
         if (
+          !plan.readiness.usesCloud &&
           plan.status.incrementalDictation &&
           (!plan.status.livePreviewReady || plan.status.config.livePreview !== false) &&
           model?.engine === "sherpa_onnx" &&

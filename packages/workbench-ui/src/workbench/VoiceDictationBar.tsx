@@ -103,12 +103,7 @@ export function VoiceDictationBar({
   const isTranscribing = voice.phase === "transcribing";
   const isError = voice.phase === "error";
 
-  const targetBadge =
-    voice.isRemoteTarget && voice.targetHostName
-      ? voice.targetModelLabel
-        ? `${voice.targetHostName} · ${voice.targetModelLabel}`
-        : voice.targetHostName
-      : voice.targetModelLabel;
+  const targetBadge = voice.isRemoteTarget && voice.targetHostName ? voice.targetHostName : null;
 
   const statusText = isStarting
     ? t("chat.dictateStarting")

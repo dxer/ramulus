@@ -23,8 +23,14 @@ import { release, tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import {
+  CLOUD_STT_PRESETS,
+  type CloudSttPresetId,
+  type CloudSttStatus,
+  type CloudSttTestRequest,
+  type CloudSttTestResult,
   DEFAULT_VOICE_TERMS,
   type DictationChunk,
+  getCloudSttPreset,
   hasKokoroPair,
   isLocalTtsActive,
   LOCAL_STT_MODELS,
@@ -48,6 +54,15 @@ import {
 } from "@ramulus/core";
 import { resolveExecutablesOnPath } from "../runtime/manager.ts";
 import type { Repo } from "../storage/repo.ts";
+import {
+  CLOUD_STT_VAULT_NAMESPACE,
+  type CloudSttSecretsStore,
+  cloudSttApiKeySecretName,
+  cloudSttAppIdSecretName,
+  maskCloudSttSecret,
+  testCloudSttConnection,
+  transcribeWithCloudStt,
+} from "./cloud-stt.ts";
 import { kokoroModelForSpeech } from "./kokoro.ts";
 import { installQwen, qwenDownloadBytes, qwenInstalled, qwenWav, streamQwen } from "./qwen-tts.ts";
 import { QwenWorker } from "./qwen-worker.ts";
@@ -91,6 +106,7 @@ export type VoiceExecFileFn = (
 
 export interface LocalVoiceManagerOptions {
   repo: Repo;
+  vault?: CloudSttSecretsStore;
   modelsDir: string;
   getEnv?: () => NodeJS.ProcessEnv;
   fetchFn?: typeof fetch;
@@ -276,6 +292,7 @@ function normalizeStoredVoiceConfig(raw: unknown): VoiceConfig {
 
 export class LocalVoiceManager {
   readonly #repo: Repo;
+  readonly #vault: CloudSttSecretsStore | null;
   readonly #modelsDir: string;
   readonly #ttsModelsDir: string;
   readonly #getEnv: () => NodeJS.ProcessEnv;
@@ -316,6 +333,7 @@ export class LocalVoiceManager {
 
   constructor(options: LocalVoiceManagerOptions) {
     this.#repo = options.repo;
+    this.#vault = options.vault ?? null;
     this.#modelsDir = resolve(options.modelsDir);
     this.#ttsModelsDir = resolve(this.#modelsDir, "tts");
     this.#getEnv = options.getEnv ?? (() => process.env);
@@ -404,6 +422,46 @@ export class LocalVoiceManager {
     return config.terms === undefined ? { ...config, terms: DEFAULT_VOICE_TERMS.map((term) => ({ ...term })) } : config;
   }
 
+  #resolveCloudSttSettings(config: VoiceConfig, presetOverride?: CloudSttPresetId) {
+    const preset = presetOverride ?? config.cloudStt.preset;
+    const def = getCloudSttPreset(preset);
+    const override = config.cloudStt.presets?.[preset];
+    const baseUrl = override?.baseUrl?.trim() || def.defaultBaseUrl;
+    const model = override?.model?.trim() || def.defaultModel;
+    const apiKey =
+      this.#vault?.readInternalSecret(CLOUD_STT_VAULT_NAMESPACE, cloudSttApiKeySecretName(preset))?.trim() || "";
+    const appId =
+      this.#vault?.readInternalSecret(CLOUD_STT_VAULT_NAMESPACE, cloudSttAppIdSecretName(preset))?.trim() || "";
+    return { preset, def, baseUrl, model, apiKey, appId };
+  }
+
+  #buildCloudSttStatus(config: VoiceConfig): CloudSttStatus {
+    const resolved = this.#resolveCloudSttSettings(config);
+    const configuredPresets: CloudSttPresetId[] = [];
+    if (this.#vault) {
+      for (const preset of CLOUD_STT_PRESETS) {
+        const storedKey = this.#vault
+          .readInternalSecret(CLOUD_STT_VAULT_NAMESPACE, cloudSttApiKeySecretName(preset.id))
+          ?.trim();
+        if (storedKey) configuredPresets.push(preset.id);
+      }
+    }
+    const configured = Boolean(resolved.apiKey);
+    const ready = configured && Boolean(resolved.baseUrl) && Boolean(resolved.model);
+    return {
+      supported: true,
+      configured,
+      ready,
+      apiKeyHint: maskCloudSttSecret(resolved.apiKey),
+      appIdHint: maskCloudSttSecret(resolved.appId),
+      appIdConfigured: Boolean(resolved.appId),
+      configuredPresets,
+      effectivePreset: resolved.preset,
+      effectiveBaseUrl: resolved.baseUrl,
+      effectiveModel: resolved.model,
+    };
+  }
+
   updateConfig(patch: VoiceConfigUpdate): VoiceConfig {
     const current = this.getConfig();
     if (patch.activeModelId && !this.#isSttInstalledOnDisk(this.#findSpec(patch.activeModelId)).installed) {
@@ -420,16 +478,83 @@ export class LocalVoiceManager {
         "Download the selected offline TTS model in Settings › Voice.",
       );
     }
-    const selectingVoice = patch.ttsLocalModelId !== undefined || patch.ttsLocalSpeakerId !== undefined;
+    const { cloudSttApiKey, cloudSttAppId, cloudStt: cloudSttPatch, ...configPatch } = patch;
+    const nextCloudStt = cloudSttPatch
+      ? {
+          ...current.cloudStt,
+          ...(cloudSttPatch.preset !== undefined ? { preset: cloudSttPatch.preset } : {}),
+          ...(cloudSttPatch.fallbackToLocal !== undefined ? { fallbackToLocal: cloudSttPatch.fallbackToLocal } : {}),
+          ...(cloudSttPatch.presets !== undefined
+            ? {
+                presets: {
+                  ...(current.cloudStt.presets ?? {}),
+                  ...Object.fromEntries(
+                    Object.entries(cloudSttPatch.presets)
+                      .filter(
+                        (entry): entry is [string, { baseUrl?: string; model?: string }] => entry[1] !== undefined,
+                      )
+                      .map(([presetKey, override]) => [
+                        presetKey,
+                        {
+                          ...(current.cloudStt.presets?.[presetKey as CloudSttPresetId] ?? {}),
+                          ...override,
+                        },
+                      ]),
+                  ),
+                },
+              }
+            : {}),
+        }
+      : current.cloudStt;
+    const selectingVoice = configPatch.ttsLocalModelId !== undefined || configPatch.ttsLocalSpeakerId !== undefined;
     const merged = VoiceConfig.safeParse({
       ...current,
       ...(selectingVoice && { ttsKokoroAuto: false }),
-      ...patch,
+      ...configPatch,
+      cloudStt: nextCloudStt,
     });
     if (!merged.success) {
       throw new VoiceError(400, "invalid_config", merged.error.issues[0]?.message ?? "Invalid voice configuration");
     }
-    this.#repo.setKv(VOICE_CONFIG_KV_KEY, merged.data, this.#now());
+    if (cloudSttApiKey !== undefined || cloudSttAppId !== undefined) {
+      if (!this.#vault) {
+        throw new VoiceError(503, "vault_unavailable", "Encrypted secret storage is unavailable on this Host.");
+      }
+      const targetPreset = merged.data.cloudStt.preset;
+      const apiKeyName = cloudSttApiKeySecretName(targetPreset);
+      const appIdName = cloudSttAppIdSecretName(targetPreset);
+      const prevApiKey = this.#vault.readInternalSecret(CLOUD_STT_VAULT_NAMESPACE, apiKeyName);
+      const prevAppId = this.#vault.readInternalSecret(CLOUD_STT_VAULT_NAMESPACE, appIdName);
+      try {
+        if (cloudSttApiKey !== undefined) {
+          const trimmedKey = cloudSttApiKey === null ? null : cloudSttApiKey.trim() || null;
+          this.#vault.setInternalSecret(CLOUD_STT_VAULT_NAMESPACE, apiKeyName, trimmedKey);
+        }
+        if (cloudSttAppId !== undefined) {
+          const trimmedAppId = cloudSttAppId === null ? null : cloudSttAppId.trim() || null;
+          this.#vault.setInternalSecret(CLOUD_STT_VAULT_NAMESPACE, appIdName, trimmedAppId);
+        }
+        this.#repo.setKv(VOICE_CONFIG_KV_KEY, merged.data, this.#now());
+      } catch (error) {
+        if (cloudSttApiKey !== undefined) {
+          try {
+            this.#vault.setInternalSecret(CLOUD_STT_VAULT_NAMESPACE, apiKeyName, prevApiKey);
+          } catch {
+            // Preserve the original persistence error if compensation also fails.
+          }
+        }
+        if (cloudSttAppId !== undefined) {
+          try {
+            this.#vault.setInternalSecret(CLOUD_STT_VAULT_NAMESPACE, appIdName, prevAppId);
+          } catch {
+            // Preserve the original persistence error if compensation also fails.
+          }
+        }
+        throw error;
+      }
+    } else {
+      this.#repo.setKv(VOICE_CONFIG_KV_KEY, merged.data, this.#now());
+    }
     if (
       current.activeModelId !== merged.data.activeModelId ||
       current.language !== merged.data.language ||
@@ -626,6 +751,7 @@ export class LocalVoiceManager {
     const bridge = Boolean(this.#workerAddon(sherpaRuntime.asrPath));
     return {
       config,
+      cloudStt: this.#buildCloudSttStatus(config),
       models,
       ttsModels,
       sherpaRuntime,
@@ -1277,6 +1403,79 @@ export class LocalVoiceManager {
       .then((result) => result !== null);
   }
 
+  async testCloudStt(req: CloudSttTestRequest = {}, signal?: AbortSignal): Promise<CloudSttTestResult> {
+    const config = this.getConfig();
+    const resolved = this.#resolveCloudSttSettings(config, req.preset);
+    const baseUrl = req.baseUrl?.trim() || resolved.baseUrl;
+    const model = req.model?.trim() || resolved.model;
+    const apiKey = req.apiKey?.trim() || resolved.apiKey;
+    const appId = req.appId?.trim() || resolved.appId;
+    return await testCloudSttConnection({
+      preset: resolved.preset,
+      baseUrl,
+      model,
+      apiKey,
+      appId: appId || null,
+      signal,
+      fetchFn: this.#fetchFn,
+      now: this.#now,
+    });
+  }
+
+  async #transcribeWithCloud(
+    input: TranscribeAudioInput,
+    config: VoiceConfig,
+    startedAt: number,
+  ): Promise<VoiceTranscribeResult> {
+    const resolved = this.#resolveCloudSttSettings(config);
+    const language = (input.language ?? config.language ?? "auto").trim();
+    const result = await transcribeWithCloudStt({
+      preset: resolved.preset,
+      baseUrl: resolved.baseUrl,
+      model: resolved.model,
+      apiKey: resolved.apiKey,
+      appId: resolved.appId || null,
+      bytes: input.bytes,
+      mime: input.mime,
+      fileName: input.fileName,
+      language,
+      terms: config.terms,
+      signal: input.signal,
+      fetchFn: this.#fetchFn,
+      now: this.#now,
+      ensurePcm16kMono: async () => {
+        const workDir = mkdtempSync(join(tmpdir(), "ramulus-cloud-stt-"));
+        try {
+          const wavPath = await this.#ensureWavInput(input, workDir, true);
+          const wavBytes = readFileSync(wavPath);
+          if (!isCanonical16kMonoWav(wavBytes)) {
+            throw new VoiceError(
+              400,
+              "unsupported_audio_format",
+              "Volcengine Realtime requires 16 kHz mono 16-bit PCM audio. Install ffmpeg to convert this WAV file.",
+            );
+          }
+          const pcm = extractWavDataChunk(wavBytes);
+          if (!pcm || pcm.byteLength === 0) {
+            throw new VoiceError(400, "empty_audio", "Audio payload is empty");
+          }
+          return pcm;
+        } finally {
+          rmSync(workDir, { recursive: true, force: true });
+        }
+      },
+    });
+    return {
+      text: this.#normalizeDictation(result.text, config.terms),
+      language: result.language ?? (language === "auto" ? null : language),
+      durationMs: Math.max(0, this.#now() - startedAt),
+      engine: "cloud_api",
+      modelId: null,
+      cloudProvider: result.preset,
+      cloudModel: result.model,
+    };
+  }
+
   async transcribeAudio(input: TranscribeAudioInput): Promise<VoiceTranscribeResult> {
     if (!input.bytes || input.bytes.byteLength === 0) {
       throw new VoiceError(400, "empty_audio", "Audio payload is empty");
@@ -1287,6 +1486,31 @@ export class LocalVoiceManager {
 
     const config = this.getConfig();
     const activeSpec = this.#activeStt(config);
+    const cloudStatus = this.#buildCloudSttStatus(config);
+    const startedAt = this.#now();
+
+    if (config.sttProvider === "cloud_api") {
+      if (!cloudStatus.ready) {
+        if (!config.cloudStt.fallbackToLocal || !activeSpec) {
+          throw new VoiceError(
+            400,
+            "cloud_stt_not_configured",
+            "Configure a Cloud STT API key, Base URL, and model in Settings › Voice.",
+          );
+        }
+      } else {
+        try {
+          return await this.#transcribeWithCloud(input, config, startedAt);
+        } catch (err) {
+          if (!config.cloudStt.fallbackToLocal || !activeSpec || input.signal?.aborted) {
+            throw err;
+          }
+        }
+      }
+    } else if (config.sttProvider === "auto" && !activeSpec && cloudStatus.ready) {
+      return await this.#transcribeWithCloud(input, config, startedAt);
+    }
+
     if (!activeSpec) {
       throw new VoiceError(
         503,
@@ -1297,7 +1521,6 @@ export class LocalVoiceManager {
 
     const modelPath = this.#sttTargetPath(activeSpec);
     const language = (input.language ?? config.language ?? "auto").trim();
-    const startedAt = this.#now();
 
     if (activeSpec.engine === "whisper_cpp") {
       const whisperBin = this.#resolveWhisperBinary();

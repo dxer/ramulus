@@ -2,7 +2,7 @@
 // optional Edge Neural TTS and language-aware system speech fallback.
 import { z } from "zod";
 
-export const LocalSttEngine = z.enum(["sherpa_onnx", "whisper_cpp", "os_dictation"]);
+export const LocalSttEngine = z.enum(["sherpa_onnx", "whisper_cpp", "cloud_api", "os_dictation"]);
 export type LocalSttEngine = z.infer<typeof LocalSttEngine>;
 
 export const LocalSttModelKind = z.enum(["sense_voice", "whisper", "whisper_ggml", "x_asr", "qwen_asr", "fun_asr"]);
@@ -28,8 +28,80 @@ export type LocalSttModelTier = z.infer<typeof LocalSttModelTier>;
 export const VoiceDownloadMirror = z.enum(["official", "cn_mirror"]);
 export type VoiceDownloadMirror = z.infer<typeof VoiceDownloadMirror>;
 
-export const VoiceSttProvider = z.enum(["auto", "local_model", "os_dictation"]);
+export const VoiceSttProvider = z.enum(["auto", "local_model", "cloud_api", "os_dictation"]);
 export type VoiceSttProvider = z.infer<typeof VoiceSttProvider>;
+
+export const CloudSttPresetId = z.enum(["siliconflow", "dashscope", "volcengine", "groq", "openai", "custom_openai"]);
+export type CloudSttPresetId = z.infer<typeof CloudSttPresetId>;
+export const CloudSttProtocol = z.enum(["openai_transcriptions", "dashscope_qwen_asr", "volcengine_realtime"]);
+export type CloudSttProtocol = z.infer<typeof CloudSttProtocol>;
+
+export interface CloudSttPresetDef {
+  readonly id: CloudSttPresetId;
+  readonly protocol: CloudSttProtocol;
+  readonly defaultBaseUrl: string;
+  readonly defaultModel: string;
+  readonly cnDirect: boolean;
+  readonly optionalAppId?: boolean;
+  readonly suggestedModels: readonly string[];
+}
+export const CLOUD_STT_PRESETS: readonly CloudSttPresetDef[] = [
+  {
+    id: "siliconflow",
+    protocol: "openai_transcriptions",
+    defaultBaseUrl: "https://api.siliconflow.cn/v1",
+    defaultModel: "FunAudioLLM/SenseVoiceSmall",
+    cnDirect: true,
+    suggestedModels: ["FunAudioLLM/SenseVoiceSmall", "TeleAI/TeleSpeechASR"],
+  },
+  {
+    id: "dashscope",
+    protocol: "dashscope_qwen_asr",
+    defaultBaseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    defaultModel: "qwen3-asr-flash",
+    cnDirect: true,
+    suggestedModels: ["qwen3-asr-flash"],
+  },
+  {
+    id: "volcengine",
+    protocol: "volcengine_realtime",
+    defaultBaseUrl: "wss://openspeech.bytedance.com/api/v3/speech-to-text/realtime",
+    defaultModel: "seed-asr-realtime-2.5-261225",
+    cnDirect: true,
+    suggestedModels: ["seed-asr-realtime-2.5-261225", "seed-asr-realtime-2.0"],
+  },
+  {
+    id: "groq",
+    protocol: "openai_transcriptions",
+    defaultBaseUrl: "https://api.groq.com/openai/v1",
+    defaultModel: "whisper-large-v3-turbo",
+    cnDirect: false,
+    suggestedModels: ["whisper-large-v3-turbo", "whisper-large-v3"],
+  },
+  {
+    id: "openai",
+    protocol: "openai_transcriptions",
+    defaultBaseUrl: "https://api.openai.com/v1",
+    defaultModel: "gpt-transcribe",
+    cnDirect: false,
+    suggestedModels: ["gpt-transcribe", "gpt-4o-mini-transcribe", "whisper-1"],
+  },
+  {
+    id: "custom_openai",
+    protocol: "openai_transcriptions",
+    defaultBaseUrl: "",
+    defaultModel: "",
+    cnDirect: false,
+    suggestedModels: [],
+  },
+] as const;
+export function getCloudSttPreset(id: CloudSttPresetId): CloudSttPresetDef {
+  const preset = CLOUD_STT_PRESETS.find((entry) => entry.id === id);
+  if (preset) return preset;
+  const first = CLOUD_STT_PRESETS[0];
+  if (!first) throw new Error("Cloud STT preset catalog is empty");
+  return first;
+}
 
 export const VoiceTtsProvider = z.enum(["edge_neural", "local_neural", "system"]);
 export type VoiceTtsProvider = z.infer<typeof VoiceTtsProvider>;
@@ -154,6 +226,8 @@ export type SherpaRuntimeStatus = z.infer<typeof SherpaRuntimeStatus>;
 export const VOICE_VOCABULARY_ACCEPT = "application/vnd.ramulus.voice.v4+json";
 export const VOICE_KOKORO_ACCEPT = "application/vnd.ramulus.voice.v3+json";
 export const VOICE_CATALOG_ACCEPT = "application/vnd.ramulus.voice.v2+json";
+export const VOICE_CLOUD_STT_ACCEPT = "application/vnd.ramulus.voice.v4+json;v=5";
+export const VOICE_ACCEPT_HEADER = `${VOICE_CLOUD_STT_ACCEPT},${VOICE_KOKORO_ACCEPT},${VOICE_CATALOG_ACCEPT},*/*`;
 export function extendedSttModel(id: string | null) {
   return id === "x-asr-160ms" || id === "qwen3-asr-0.6b";
 }
@@ -272,6 +346,20 @@ export const DictationChunk = z.object({
 });
 export type DictationChunk = z.infer<typeof DictationChunk>;
 
+const CloudSttPresetOverride = z.object({ baseUrl: z.string().trim().optional(), model: z.string().trim().optional() });
+const CloudSttConfig = z
+  .object({
+    preset: CloudSttPresetId.default("siliconflow"),
+    fallbackToLocal: z.boolean().default(true),
+    presets: z.partialRecord(CloudSttPresetId, CloudSttPresetOverride).optional(),
+  })
+  .default({ preset: "siliconflow", fallbackToLocal: true });
+const CloudSttConfigUpdate = z.object({
+  preset: CloudSttPresetId.optional(),
+  fallbackToLocal: z.boolean().optional(),
+  presets: z.partialRecord(CloudSttPresetId, CloudSttPresetOverride).optional(),
+});
+
 const voiceConfigFields = z.object({
   sttProvider: VoiceSttProvider,
   terms: VoiceTerms.optional(),
@@ -295,6 +383,7 @@ const voiceConfigFields = z.object({
   ttsQwenKeepWarm: z.boolean().optional(),
   /** Optional explicit OS/browser speechSynthesis voice name when `ttsProvider === "system"`. */
   ttsVoice: z.string().trim().max(160).nullable(),
+  cloudStt: CloudSttConfig,
 });
 
 export const VoiceConfig = voiceConfigFields.extend({
@@ -313,7 +402,11 @@ export const VoiceConfig = voiceConfigFields.extend({
 export type VoiceConfig = z.infer<typeof VoiceConfig>;
 
 // A settings update only contains explicit edits. Stored configuration supplies defaults on read.
-export const VoiceConfigUpdate = voiceConfigFields.partial();
+export const VoiceConfigUpdate = voiceConfigFields.partial().extend({
+  cloudStt: CloudSttConfigUpdate.optional(),
+  cloudSttApiKey: z.string().nullable().optional(),
+  cloudSttAppId: z.string().nullable().optional(),
+});
 export type VoiceConfigUpdate = z.infer<typeof VoiceConfigUpdate>;
 
 export function usesKokoroDefaults(config: VoiceConfig): boolean {
@@ -335,6 +428,20 @@ export function isLocalTtsActive(config: VoiceConfig, id: LocalTtsModelId): bool
   );
 }
 
+export const CloudSttStatus = z.object({
+  supported: z.literal(true),
+  configured: z.boolean(),
+  ready: z.boolean(),
+  apiKeyHint: z.string().nullable(),
+  appIdHint: z.string().nullable().optional(),
+  appIdConfigured: z.boolean(),
+  configuredPresets: z.array(CloudSttPresetId),
+  effectivePreset: CloudSttPresetId,
+  effectiveBaseUrl: z.string(),
+  effectiveModel: z.string(),
+});
+export type CloudSttStatus = z.infer<typeof CloudSttStatus>;
+
 export const LocalVoiceStatus = z.object({
   /** Host supports aliases and 500 entries. Absent on pre-v4 Hosts. */
   extendedVocabulary: z.boolean().optional(),
@@ -342,6 +449,7 @@ export const LocalVoiceStatus = z.object({
   livePreviewReady: z.boolean().optional(),
   incrementalDictation: z.boolean().optional(),
   config: VoiceConfig,
+  cloudStt: CloudSttStatus.optional(),
   models: z
     .array(LocalSttModelStatus.or(z.object({ id: RetiredSttModelId }).transform(() => null)))
     .transform((models) => models.filter((model) => model !== null)),
@@ -361,8 +469,29 @@ export const VoiceTranscribeResult = z.object({
   durationMs: z.number().int().nonnegative(),
   engine: LocalSttEngine,
   modelId: responseSttModelId,
+  cloudProvider: CloudSttPresetId.nullable().optional(),
+  cloudModel: z.string().nullable().optional(),
 });
 export type VoiceTranscribeResult = z.infer<typeof VoiceTranscribeResult>;
+
+export const CloudSttTestRequest = z.object({
+  preset: CloudSttPresetId.optional(),
+  baseUrl: z.string().trim().optional(),
+  model: z.string().trim().optional(),
+  apiKey: z.string().optional(),
+  appId: z.string().optional(),
+});
+export type CloudSttTestRequest = z.infer<typeof CloudSttTestRequest>;
+export const CloudSttTestResult = z.object({
+  ok: z.boolean(),
+  latencyMs: z.number().int().nonnegative(),
+  preset: CloudSttPresetId,
+  model: z.string(),
+  code: z.string().optional(),
+  message: z.string(),
+  detail: z.string().optional(),
+});
+export type CloudSttTestResult = z.infer<typeof CloudSttTestResult>;
 
 export const VoiceSynthesizeRequest = z.object({
   text: z.string().trim().min(1).max(6_000),
@@ -572,4 +701,5 @@ export const VoiceRoutes = {
   deleteTtsModel: (id: string) => `/api/voice/tts-models/${encodeURIComponent(id)}`,
   transcribe: "/api/voice/transcribe",
   synthesize: "/api/voice/synthesize",
+  testCloudStt: "/api/voice/cloud/test",
 } as const;

@@ -1,6 +1,14 @@
 // @vitest-environment happy-dom
-import { createHostStore, type HostClient, HostRequestError } from "@ramulus/client";
-import { KOKORO_EN_TTS_MODEL_ID, KOKORO_TTS_MODEL_ID, LOCAL_STT_MODELS, QWEN_TTS_MODEL_ID } from "@ramulus/core";
+import { createHostStore, type HostClient, HostRequestError, type HostState } from "@ramulus/client";
+import {
+  type CloudSttTestRequest,
+  getCloudSttPreset,
+  KOKORO_EN_TTS_MODEL_ID,
+  KOKORO_TTS_MODEL_ID,
+  LOCAL_STT_MODELS,
+  QWEN_TTS_MODEL_ID,
+  type VoiceConfigUpdate,
+} from "@ramulus/core";
 import { createI18n, translate } from "@ramulus/i18n";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -38,6 +46,115 @@ function mountWithClient(client: HostClient) {
       rendered.unmount();
       store.stop();
     },
+  };
+}
+
+function mountWithVoiceHostClients(clients: Record<string, HostClient>) {
+  const base = createHostStore(Object.values(clients)[0]!, { reconnectDelayMs: 50, treeCacheKey: null });
+  const sources = Object.keys(clients).map(
+    (key) =>
+      ({
+        key,
+        reference: key,
+        host: null,
+        name: `Host ${key.slice(-1).toUpperCase()}`,
+        local: false,
+        enabled: true,
+        path: null,
+        observations: [],
+        observedAt: Date.now(),
+        capabilities: ["operate"],
+        authorization: null,
+        paths: [],
+        mode: "auto",
+        connection: "live",
+        error: null,
+      }) as unknown as NonNullable<HostState["hostSources"]>[number],
+  );
+  let state = { ...base.getState(), hostSources: sources };
+  const listeners = new Set<() => void>();
+  const subscribe = (listener: () => void) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  };
+  Object.assign(base, {
+    getState: () => state,
+    subscribe,
+    subscribeTree: subscribe,
+    directory: { clientForHost: (key: string) => clients[key] },
+  });
+  state = { ...state, hostSources: sources };
+  const rendered = render(<Workbench store={base} platform={webPlatform()} storageKey={null} />);
+  return {
+    ...rendered,
+    store: base,
+    dispose() {
+      listeners.clear();
+      rendered.unmount();
+      base.stop();
+    },
+  };
+}
+
+async function createCloudFixtureClient(options: { mode?: "local" | "cloud"; savedKey?: string } = {}) {
+  const fixture = createFixtureClient({ script: false, latencyMs: 0 });
+  const baseStatus = await fixture.getVoiceStatus!();
+  const preset = "openai" as const;
+  const presetDef = getCloudSttPreset(preset);
+  let config: typeof baseStatus.config = {
+    ...baseStatus.config,
+    sttProvider: options.mode === "cloud" ? ("cloud_api" as const) : ("auto" as const),
+    cloudStt: { preset, fallbackToLocal: true, presets: {} },
+  };
+  let key = options.savedKey ?? "";
+  const getVoiceStatus = vi.fn(async () => ({
+    ...baseStatus,
+    config,
+    cloudStt: {
+      supported: true as const,
+      configured: Boolean(key),
+      ready: Boolean(key && presetDef.defaultBaseUrl && presetDef.defaultModel),
+      apiKeyHint: key ? "sk-…9999" : null,
+      appIdConfigured: false,
+      configuredPresets: key ? [preset] : [],
+      effectivePreset: preset,
+      effectiveBaseUrl: config.cloudStt.presets?.[preset]?.baseUrl ?? presetDef.defaultBaseUrl,
+      effectiveModel: config.cloudStt.presets?.[preset]?.model ?? presetDef.defaultModel,
+    },
+  }));
+  const updateVoiceConfig = vi.fn(async (patch: VoiceConfigUpdate) => {
+    config = {
+      ...config,
+      ...(patch.sttProvider ? { sttProvider: patch.sttProvider } : {}),
+      ...(patch.cloudStt
+        ? {
+            cloudStt: {
+              ...config.cloudStt,
+              preset: patch.cloudStt.preset ?? config.cloudStt.preset,
+              fallbackToLocal: patch.cloudStt.fallbackToLocal ?? config.cloudStt.fallbackToLocal,
+              presets: { ...config.cloudStt.presets, ...patch.cloudStt.presets },
+            },
+          }
+        : {}),
+    };
+    if (patch.cloudSttApiKey !== undefined) key = patch.cloudSttApiKey ?? "";
+    return config;
+  });
+  const testCloudStt = vi.fn(async (input?: CloudSttTestRequest) => ({
+    ok: true,
+    latencyMs: 42,
+    preset: input?.preset ?? preset,
+    model: input?.model ?? presetDef.defaultModel,
+    code: "200",
+    message: "Connected",
+    detail: "Synthetic connection diagnostic",
+  }));
+  return {
+    fixture,
+    client: { ...fixture, getVoiceStatus, updateVoiceConfig, testCloudStt } as HostClient,
+    getVoiceStatus,
+    updateVoiceConfig,
+    testCloudStt,
   };
 }
 
@@ -196,8 +313,8 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
       }
 
       const group = dlg.querySelector<HTMLElement>('[data-setting="voice.terms"]')!;
-      // Vocabulary summary renders inline helper copy right beside the title even while collapsed, with no callout box
-      expect(within(group).getByText("让听写识别常用人名、缩写和专业术语。")).toBeTruthy();
+      // Collapsed vocabulary summary intentionally has no redundant gray helper line.
+      expect(group.querySelector(".voice-vocab-summary-sub")).toBeNull();
       fireEvent.click(group.querySelector("summary")!);
       expect(group.querySelector(".voice-vocab-hint")).toBeNull();
       expect(within(group).getByText("TypeScript")).toBeTruthy();
@@ -256,7 +373,9 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
         expect(cards.filter((card) => within(card).queryByText("推荐"))).toEqual([cards[0], cards[1]]);
       });
 
-      fireEvent.click(within(dlg).getByRole("button", { name: "下载推荐模型" }));
+      const chineseTtsCard = dlg.querySelector<HTMLElement>(`[data-voice-tts-model="${KOKORO_TTS_MODEL_ID}"]`);
+      if (!chineseTtsCard) throw new Error("Expected Kokoro Chinese TTS card");
+      fireEvent.click(within(chineseTtsCard).getByRole("button", { name: "下载" }));
       await waitFor(() =>
         expect(downloadTtsSpy).toHaveBeenCalledWith(KOKORO_TTS_MODEL_ID, "official", undefined, { background: true }),
       );
@@ -267,7 +386,7 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
 
       // Switch STT provider to local_model and mirror to cn_mirror
       fireEvent.click(within(dlg).getByRole("button", { name: /^本地离线模型/ }));
-      await waitFor(() => expect(updateSpy).toHaveBeenCalledWith({ sttProvider: "local_model" }));
+      await waitFor(() => expect(updateSpy).toHaveBeenCalledWith({ sttProvider: "auto" }));
 
       const cnMirrorBtn = within(dlg).getByRole("button", { name: "国内加速镜像" });
       fireEvent.click(cnMirrorBtn);
@@ -278,7 +397,9 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
 
       expect(
         [...dlg.querySelectorAll<HTMLElement>("[data-voice-model]")].map((card) => card.dataset.voiceModel),
-      ).toEqual(["sensevoice-small-int8", "x-asr-160ms", "qwen3-asr-0.6b"]);
+      ).toEqual(["qwen3-asr-0.6b", "sensevoice-small-int8", "x-asr-160ms"]);
+      const qwenSttCard = dlg.querySelector<HTMLElement>('[data-voice-model="qwen3-asr-0.6b"]')!;
+      expect(within(qwenSttCard).getByText("推荐")).toBeTruthy();
       // Download x-asr-160ms using China mirror (background remote-safe mode), then set active
       const xAsrCard = dlg.querySelector<HTMLElement>('[data-voice-model="x-asr-160ms"]');
       if (!xAsrCard) throw new Error("Expected x-asr-160ms card");
@@ -386,7 +507,7 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
       if (!chinese || !english) throw new Error("Expected both Kokoro packs");
       fireEvent.click(within(english).getByRole("button", { name: "下载" }));
       await waitFor(() => expect(within(english).getByRole("progressbar").getAttribute("aria-valuenow")).toBe("42"));
-      fireEvent.click(within(dlg).getByRole("button", { name: "下载推荐模型" }));
+      fireEvent.click(within(chinese).getByRole("button", { name: "下载" }));
       await within(chinese).findByText("Chinese pack unavailable");
       expect(english.querySelector(".voice-model-err")).toBeNull();
       expect(within(english).getByRole("progressbar").getAttribute("aria-valuenow")).toBe("42");
@@ -474,7 +595,7 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
     }
   });
 
-  it("guides setup via the STT Hero Card when no offline model is installed and downloads in background", async () => {
+  it("auto-expands offline models without a Hero banner when none are installed and places Qwen3-ASR first", async () => {
     const fixture = createFixtureClient({ script: false, latencyMs: 0 });
     if (!fixture.getVoiceStatus || !fixture.downloadVoiceModel) {
       throw new Error("Expected voice methods on fixture client");
@@ -492,11 +613,18 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
     const app = mountWithClient(client);
     try {
       const dlg = await openSettingsPage("语音与朗读");
-      await within(dlg).findByText("尚未下载离线识别模型");
-      const quickBtn = within(dlg).getByRole("button", { name: "一键下载 SenseVoice" });
-      fireEvent.click(quickBtn);
+      expect(dlg.querySelector(".voice-hero")).toBeNull();
+      expect(dlg.querySelector(".voice-subhead")).toBeNull();
+      const cards = [...dlg.querySelectorAll<HTMLElement>("[data-voice-model]")];
+      expect(cards.map((c) => c.dataset.voiceModel)).toEqual([
+        "qwen3-asr-0.6b",
+        "sensevoice-small-int8",
+        "x-asr-160ms",
+      ]);
+      expect(within(cards[0]!).getByText("推荐")).toBeTruthy();
+      fireEvent.click(within(cards[0]!).getByRole("button", { name: "下载" }));
       await waitFor(() =>
-        expect(downloadSpy).toHaveBeenCalledWith("sensevoice-small-int8", baseStatus.config.mirror, undefined, {
+        expect(downloadSpy).toHaveBeenCalledWith("qwen3-asr-0.6b", baseStatus.config.mirror, undefined, {
           background: true,
         }),
       );
@@ -582,11 +710,12 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
       );
       expect(await within(dlg).findByRole("button", { name: /当前模型.*按语言自动选择/ })).toBeTruthy();
 
-      // Toggling read-aloud off collapses cleanly to muted hero state
+      // Toggling read-aloud off collapses cleanly without a muted hero banner
       const ttsSwitch = within(dlg).getByRole("switch", { name: "启用回复朗读" });
       fireEvent.click(ttsSwitch);
       await waitFor(() => expect(updateSpy).toHaveBeenCalledWith({ ttsEnabled: false }));
-      await within(dlg).findByText("回复朗读已关闭");
+      await waitFor(() => expect(within(dlg).queryByText("朗读引擎")).toBeNull());
+      expect(dlg.querySelector(".voice-hero")).toBeNull();
     } finally {
       app.dispose();
       fixture.dispose();
@@ -819,6 +948,284 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
     } finally {
       app.dispose();
       fixture.dispose();
+    }
+  });
+
+  it("persists cloud mode and hides it on a legacy Host", async () => {
+    const cloud = await createCloudFixtureClient();
+    const app = mountWithClient(cloud.client);
+    try {
+      const dlg = await openSettingsPage("语音与朗读");
+      await within(dlg).findByText("语音转文字");
+      const localMode = await within(dlg).findByRole("button", { name: "本地离线模型" });
+      fireEvent.click(await within(dlg).findByRole("button", { name: "外部服务" }));
+      await waitFor(() => expect(cloud.updateVoiceConfig).toHaveBeenCalledWith({ sttProvider: "cloud_api" }));
+      expect(within(dlg).getByRole("button", { name: "服务商: OpenAI" })).toBeTruthy();
+      fireEvent.click(localMode);
+      await waitFor(() => expect(cloud.updateVoiceConfig).toHaveBeenCalledWith({ sttProvider: "auto" }));
+    } finally {
+      app.dispose();
+      cloud.fixture.dispose();
+    }
+
+    const legacy = createFixtureClient({ script: false, latencyMs: 0 });
+    const legacyApp = mountWithClient(legacy);
+    try {
+      const dlg = await openSettingsPage("语音与朗读");
+      await within(dlg).findByRole("button", { name: "本地离线模型" });
+      expect(within(dlg).queryByRole("button", { name: "外部服务" })).toBeNull();
+    } finally {
+      legacyApp.dispose();
+      legacy.dispose();
+    }
+  });
+
+  it("saves, edits, cancels, and clears a cloud key inside the Provider Detail Sheet without retaining plaintext", async () => {
+    const cloud = await createCloudFixtureClient();
+    const app = mountWithClient(cloud.client);
+    try {
+      const dlg = await openSettingsPage("语音与朗读");
+      await within(dlg).findByText("语音转文字");
+      fireEvent.click(await within(dlg).findByRole("button", { name: "外部服务" }));
+      fireEvent.click(await within(dlg).findByRole("button", { name: "服务商: OpenAI" }));
+      const listSheet = await screen.findByRole("dialog", { name: "服务商" });
+      fireEvent.click(within(listSheet).getByRole("button", { name: /OpenAI/ }));
+      const detailSheet = await screen.findByRole("dialog", { name: "OpenAI" });
+
+      const key = within(detailSheet).getByLabelText("API Key") as HTMLInputElement;
+      fireEvent.change(key, { target: { value: "sk-test-synthetic-9999" } });
+      fireEvent.click(within(detailSheet).getByRole("button", { name: "保存" }));
+      await waitFor(() =>
+        expect(cloud.updateVoiceConfig).toHaveBeenCalledWith({
+          cloudStt: { preset: "openai" },
+          cloudSttApiKey: "sk-test-synthetic-9999",
+        }),
+      );
+      await within(detailSheet).findByText("sk-…9999");
+      expect(detailSheet.textContent).not.toContain("sk-test-synthetic-9999");
+      expect(within(detailSheet).queryByLabelText("API Key")).toBeNull();
+
+      // Edit and Cancel round-trip
+      fireEvent.click(within(detailSheet).getByRole("button", { name: "编辑" }));
+      expect(within(detailSheet).getByLabelText("API Key")).toBeTruthy();
+      fireEvent.click(within(detailSheet).getByRole("button", { name: "取消" }));
+      expect(within(detailSheet).queryByLabelText("API Key")).toBeNull();
+
+      fireEvent.click(within(detailSheet).getByRole("button", { name: "清除" }));
+      await waitFor(() =>
+        expect(cloud.updateVoiceConfig).toHaveBeenCalledWith({
+          cloudStt: { preset: "openai" },
+          cloudSttApiKey: null,
+        }),
+      );
+    } finally {
+      app.dispose();
+      cloud.fixture.dispose();
+    }
+  });
+
+  it("ignores a late cloud diagnostic after the settings surface unmounts", async () => {
+    const cloud = await createCloudFixtureClient({ mode: "cloud", savedKey: "sk-test-synthetic-9999" });
+    let resolveProbe!: (value: {
+      ok: boolean;
+      latencyMs: number;
+      preset: "openai";
+      model: string;
+      code: string;
+      message: string;
+    }) => void;
+    const pending = new Promise<{
+      ok: boolean;
+      latencyMs: number;
+      preset: "openai";
+      model: string;
+      code: string;
+      message: string;
+    }>((resolve) => {
+      resolveProbe = resolve;
+    });
+    cloud.client.testCloudStt = vi.fn(async () => pending);
+    const app = mountWithClient(cloud.client);
+    try {
+      const dlg = await openSettingsPage("语音与朗读");
+      fireEvent.click(await within(dlg).findByRole("button", { name: "服务商: OpenAI" }));
+      const listSheet = await screen.findByRole("dialog", { name: "服务商" });
+      fireEvent.click(within(listSheet).getByRole("button", { name: /OpenAI/ }));
+      const detailSheet = await screen.findByRole("dialog", { name: "OpenAI" });
+      fireEvent.click(within(detailSheet).getByRole("button", { name: "测试连接" }));
+      await waitFor(() => expect(cloud.client.testCloudStt).toHaveBeenCalledOnce());
+      app.dispose();
+      resolveProbe({
+        ok: true,
+        latencyMs: 42,
+        preset: "openai",
+        model: "gpt-transcribe",
+        code: "200",
+        message: "Host A diagnostic",
+      });
+      await act(async () => pending);
+      expect(screen.queryByText("Host A diagnostic")).toBeNull();
+    } finally {
+      cloud.fixture.dispose();
+    }
+  });
+
+  it("drops a slow Host A diagnostic when switching the settings page to Host B", async () => {
+    const hostA = await createCloudFixtureClient({ mode: "cloud", savedKey: "sk-host-a-9999" });
+    const hostB = await createCloudFixtureClient({ mode: "cloud", savedKey: "sk-host-b-9999" });
+    let resolveA!: (value: {
+      ok: boolean;
+      latencyMs: number;
+      preset: "openai";
+      model: string;
+      code: string;
+      message: string;
+    }) => void;
+    const pendingA = new Promise<{
+      ok: boolean;
+      latencyMs: number;
+      preset: "openai";
+      model: string;
+      code: string;
+      message: string;
+    }>((resolve) => {
+      resolveA = resolve;
+    });
+    hostA.client.testCloudStt = vi.fn(async () => pendingA);
+    hostB.client.testCloudStt = vi.fn(async () => ({
+      ok: true,
+      latencyMs: 7,
+      preset: "openai" as const,
+      model: "gpt-transcribe",
+      code: "200",
+      message: "Host B diagnostic",
+    }));
+    const app = mountWithVoiceHostClients({ a: hostA.client, b: hostB.client });
+    try {
+      const dlg = await openSettingsPage("语音与朗读");
+      fireEvent.click(await within(dlg).findByRole("button", { name: "服务商: OpenAI" }));
+      const listSheet = await screen.findByRole("dialog", { name: "服务商" });
+      fireEvent.click(within(listSheet).getByRole("button", { name: /OpenAI/ }));
+      const detailSheet = await screen.findByRole("dialog", { name: "OpenAI" });
+      fireEvent.click(within(detailSheet).getByRole("button", { name: "测试连接" }));
+      await waitFor(() => expect(hostA.client.testCloudStt).toHaveBeenCalledOnce());
+
+      fireEvent.click(within(detailSheet).getByRole("button", { name: "关闭" }));
+      fireEvent.click(within(dlg).getByRole("button", { name: "选择 Host" }));
+      fireEvent.click(await screen.findByRole("menuitemradio", { name: /Host B/ }));
+      fireEvent.click(await within(dlg).findByRole("button", { name: "服务商: OpenAI" }));
+      const listSheetB = await screen.findByRole("dialog", { name: "服务商" });
+      fireEvent.click(within(listSheetB).getByRole("button", { name: /OpenAI/ }));
+      const detailSheetB = await screen.findByRole("dialog", { name: "OpenAI" });
+
+      resolveA({
+        ok: true,
+        latencyMs: 42,
+        preset: "openai",
+        model: "gpt-transcribe",
+        code: "200",
+        message: "Host A diagnostic",
+      });
+      await act(async () => pendingA);
+      expect(within(detailSheetB).queryByText("Host A diagnostic")).toBeNull();
+      expect((within(detailSheetB).getByRole("button", { name: "测试连接" }) as HTMLButtonElement).disabled).toBe(false);
+      expect(hostB.client.testCloudStt).not.toHaveBeenCalled();
+    } finally {
+      app.dispose();
+      hostA.fixture.dispose();
+      hostB.fixture.dispose();
+    }
+  });
+
+  it("serializes a pending API key save before switching cloud presets", async () => {
+    const cloud = await createCloudFixtureClient({ mode: "cloud", savedKey: "sk-old-synthetic-9999" });
+    const originalUpdate = cloud.updateVoiceConfig;
+    const calls: VoiceConfigUpdate[] = [];
+    let releaseFirst!: () => void;
+    const firstPending = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const updateVoiceConfig = vi.fn(async (patch: VoiceConfigUpdate) => {
+      calls.push(patch);
+      if (calls.length === 1) await firstPending;
+      return originalUpdate(patch);
+    });
+    cloud.client.updateVoiceConfig = updateVoiceConfig;
+    const app = mountWithClient(cloud.client);
+    try {
+      const dlg = await openSettingsPage("语音与朗读");
+      fireEvent.click(await within(dlg).findByRole("button", { name: "服务商: OpenAI" }));
+      const listSheet = await screen.findByRole("dialog", { name: "服务商" });
+      fireEvent.click(within(listSheet).getByRole("button", { name: /OpenAI/ }));
+      const detailSheet = await screen.findByRole("dialog", { name: "OpenAI" });
+      fireEvent.click(within(detailSheet).getByRole("button", { name: "编辑" }));
+      const key = within(detailSheet).getByLabelText("API Key");
+      fireEvent.change(key, { target: { value: "sk-new-synthetic-9999" } });
+      fireEvent.click(within(detailSheet).getByRole("button", { name: "保存" }));
+      await waitFor(() => expect(updateVoiceConfig).toHaveBeenCalledTimes(1));
+
+      fireEvent.click(within(detailSheet).getByRole("button", { name: "返回" }));
+      const backList = await screen.findByRole("dialog", { name: "服务商" });
+      fireEvent.click(within(backList).getByRole("button", { name: /SiliconFlow/ }));
+      expect(updateVoiceConfig).toHaveBeenCalledTimes(1);
+
+      releaseFirst();
+      await waitFor(() => expect(updateVoiceConfig).toHaveBeenCalledTimes(2));
+      expect(calls).toEqual([
+        { cloudStt: { preset: "openai" }, cloudSttApiKey: "sk-new-synthetic-9999" },
+        { cloudStt: { preset: "siliconflow" } },
+      ]);
+      await waitFor(() => expect(within(dlg).getByRole("button", { name: /服务商:.*SiliconFlow/ })).toBeTruthy());
+    } finally {
+      app.dispose();
+      cloud.fixture.dispose();
+    }
+  });
+
+  it("renders cloud connection diagnostic in the Provider Detail Sheet, restricts language to zh/en, and omits Custom model ID and Advanced settings", async () => {
+    const cloud = await createCloudFixtureClient({ mode: "cloud", savedKey: "sk-test-synthetic-9999" });
+    const app = mountWithClient(cloud.client);
+    try {
+      const dlg = await openSettingsPage("语音与朗读");
+      await within(dlg).findByText("语音转文字");
+
+      // Language segmented control only offers Chinese and English
+      const langRow = dlg.querySelector<HTMLElement>('[data-setting="voice.language"]')!;
+      expect([...langRow.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["中文", "English"]);
+
+      // No Hero, no Advanced settings, no Region, no Custom model ID in model menu
+      expect(dlg.querySelector(".voice-hero")).toBeNull();
+      expect(within(dlg).queryByText("高级设置")).toBeNull();
+      expect(within(dlg).queryByText("服务地域")).toBeNull();
+      fireEvent.click(within(dlg).getByRole("button", { name: "模型: gpt-transcribe" }));
+      expect(screen.queryByRole("menuitemradio", { name: /自定义模型/ })).toBeNull();
+      fireEvent.keyDown(window, { key: "Escape" });
+
+      // Drill into OpenAI provider detail sheet and test connection at the bottom
+      fireEvent.click(within(dlg).getByRole("button", { name: "服务商: OpenAI" }));
+      const listSheet = await screen.findByRole("dialog", { name: "服务商" });
+      expect(within(listSheet).getByRole("switch", { name: "失败时回退本机模型" })).toBeTruthy();
+      fireEvent.click(within(listSheet).getByRole("button", { name: /OpenAI/ }));
+      const detailSheet = await screen.findByRole("dialog", { name: "OpenAI" });
+      const test = within(detailSheet).getByRole("button", { name: "测试连接" });
+      fireEvent.click(test);
+      await waitFor(() =>
+        expect(cloud.testCloudStt).toHaveBeenCalledWith(
+          {
+            preset: "openai",
+            baseUrl: "https://api.openai.com/v1",
+            model: "gpt-transcribe",
+          },
+          expect.any(AbortSignal),
+        ),
+      );
+      await within(detailSheet).findByText("Connected");
+      expect(detailSheet.querySelector(".voice-cloud-diag.is-ok")).toBeTruthy();
+      expect(within(detailSheet).getByText("200")).toBeTruthy();
+      expect(within(dlg).queryByText("识别模式")).toBeTruthy();
+    } finally {
+      app.dispose();
+      cloud.fixture.dispose();
     }
   });
 });
