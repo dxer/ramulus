@@ -371,6 +371,7 @@ const VALUE_FLAGS = new Set([
   "instructions",
   "provider",
   "voice",
+  "app-id",
   "endpoint-url",
   "max-fps",
 ]);
