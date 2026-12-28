@@ -104,6 +104,7 @@ import {
   sidebarAgentWorktrees,
   summarizeOwnedSessions,
 } from "./model/agent-ownership.ts";
+import { orderProjectWorkspaces, pickDefaultWorkspaceForProject } from "./model/draft-targets.ts";
 import { type PendingFork, usePendingForks } from "./model/pending-forks.ts";
 import {
   collectUnboundRuntimeSessions,
@@ -2298,10 +2299,16 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
     const targets = projectFamilies.flatMap((item) =>
       ids.has(item.project.id) ? item.familyEntries.map(({ ws }) => ws) : [],
     );
-    const focused = targets.find((ws) => ws.id === (activeAgent?.workspaceId ?? selectedWsId));
-    const target = focused ?? (targets.length === 1 ? targets[0] : undefined);
-    if (target) return api.actions.newAgent(target.id);
     if (!targets.length) return api.actions.addWorkspace(project.id);
+    if (targets.length === 1 && targets[0]) return api.actions.newAgent(targets[0].id);
+
+    // Match the draft's project picker in Threads. Keep the explicit choice across Hosts and in Worktrees.
+    const currentId = activeAgent?.workspaceId ?? selectedWsId;
+    const target =
+      threads && members.length === 1
+        ? pickDefaultWorkspaceForProject(orderProjectWorkspaces(targets), currentId)
+        : targets.find((ws) => ws.id === currentId);
+    if (target) return api.actions.newAgent(target.id);
     api.overlays.menu(
       anchor,
       targets.map((ws) => {
