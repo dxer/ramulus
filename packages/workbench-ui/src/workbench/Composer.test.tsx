@@ -193,6 +193,37 @@ describe("Step 7 Tiptap ComposerEditor, triggers, ContextRing & QueueDock conver
     expect(miss).toBe(-1);
   });
 
+  it("folds tablet web replies when the pane is short and keeps the same editor while it grows", async () => {
+    const ua = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("iPad");
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const store = createHostStore(client);
+    try {
+      render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+      const input = await screen.findByRole("textbox", { name: "消息输入" });
+      const composer = input.closest<HTMLElement>(".composer")!;
+      const pane = composer.closest<HTMLElement>(".pane-body")!;
+      const app = composer.closest<HTMLElement>(".app")!;
+      Object.defineProperty(composer, "clientWidth", { configurable: true, value: 670 });
+      Object.defineProperty(pane, "clientHeight", { configurable: true, value: 523 });
+      app.dataset.tier = "medium-dock";
+      await waitFor(() => expect(composer.dataset.compact).toBe("auto"));
+      act(() => input.focus());
+      fireEvent(input, new CustomEvent("ramulus:set-value", { detail: "保留草稿" }));
+      expect(composer.dataset.expanded).toBe("true");
+
+      Object.defineProperty(pane, "clientHeight", { configurable: true, value: 980 });
+      app.dataset.tier = "medium-sheet";
+      await waitFor(() => expect(composer.dataset.compact).toBe("off"));
+      expect(document.activeElement).toBe(input);
+      expect(input.textContent).toBe("保留草稿");
+    } finally {
+      cleanup();
+      store.stop();
+      client.dispose();
+      ua.mockRestore();
+    }
+  });
+
   it("opens a compact draft without leaving the message being read", async () => {
     const client = createFixtureClient({ script: false, latencyMs: 0 });
     const store = createHostStore(client);
