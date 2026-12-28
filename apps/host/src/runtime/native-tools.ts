@@ -1,12 +1,14 @@
 import { execFile } from "node:child_process";
+import { readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import type { NativePackage } from "@ramulus/core";
 import { androidSdkRoot } from "./android-sdk.ts";
 import { resolveExecutablesOnPath } from "./manager.ts";
 
 const sdkDirs = { adb: "platform-tools", emulator: "emulator", sdkmanager: join("cmdline-tools", "latest", "bin") };
 export function nativeBinary(
-  id: "gh" | "android" | "adb" | "emulator" | "sdkmanager" | "brew" | "winget" | "axe",
+  id: NativePackage | "sdkmanager" | "brew" | "winget",
   env: NodeJS.ProcessEnv,
   platform: NodeJS.Platform = process.platform,
 ) {
@@ -17,8 +19,25 @@ export function nativeBinary(
   const direct = find(env);
   if (direct) return { file: direct, status: "found" as const };
   if (id === "adb" || id === "emulator" || id === "sdkmanager") {
-    const file = find({ PATH: join(androidSdkRoot(env, platform), sdkDirs[id]), PATHEXT: env.PATHEXT });
+    const root = androidSdkRoot(env, platform);
+    const at = (dir: string) => find({ PATH: dir, PATHEXT: env.PATHEXT });
+    const file = at(join(root, sdkDirs[id]));
     if (file) return { file, status: "sdk" as const };
+    // Some Android Studio installations have only versioned command-line tools.
+    if (id === "sdkmanager") {
+      const tools = join(root, "cmdline-tools");
+      try {
+        const versions = readdirSync(tools)
+          .filter((name) => /^\d+(?:\.\d+)*$/.test(name))
+          .sort((a, b) => b.localeCompare(a, "en", { numeric: true }));
+        for (const version of versions) {
+          const candidate = at(join(tools, version, "bin"));
+          if (candidate) return { file: candidate, status: "sdk" as const };
+        }
+      } catch {
+        // Missing or inaccessible SDK. The official setup guide is still available.
+      }
+    }
   }
   return null;
 }
