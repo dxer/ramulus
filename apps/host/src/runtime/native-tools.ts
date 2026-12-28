@@ -6,9 +6,14 @@ import type { NativePackage } from "@ramulus/core";
 import { androidSdkRoot } from "./android-sdk.ts";
 import { resolveExecutablesOnPath } from "./manager.ts";
 
-const sdkDirs = { adb: "platform-tools", emulator: "emulator", sdkmanager: join("cmdline-tools", "latest", "bin") };
+const sdkDirs = {
+  adb: "platform-tools",
+  emulator: "emulator",
+  sdkmanager: join("cmdline-tools", "latest", "bin"),
+  avdmanager: join("cmdline-tools", "latest", "bin"),
+};
 export function nativeBinary(
-  id: NativePackage | "sdkmanager" | "brew" | "winget",
+  id: NativePackage | "sdkmanager" | "avdmanager" | "brew" | "winget",
   env: NodeJS.ProcessEnv,
   platform: NodeJS.Platform = process.platform,
 ) {
@@ -18,13 +23,13 @@ export function nativeBinary(
     );
   const direct = find(env);
   if (direct) return { file: direct, status: "found" as const };
-  if (id === "adb" || id === "emulator" || id === "sdkmanager") {
+  if (id === "adb" || id === "emulator" || id === "sdkmanager" || id === "avdmanager") {
     const root = androidSdkRoot(env, platform);
     const at = (dir: string) => find({ PATH: dir, PATHEXT: env.PATHEXT });
     const file = at(join(root, sdkDirs[id]));
     if (file) return { file, status: "sdk" as const };
     // Some Android Studio installations have only versioned command-line tools.
-    if (id === "sdkmanager") {
+    if (id === "sdkmanager" || id === "avdmanager") {
       const tools = join(root, "cmdline-tools");
       try {
         const versions = readdirSync(tools)
@@ -48,7 +53,7 @@ export function nativeRun(
   env: NodeJS.ProcessEnv,
   file: string,
   args: string[],
-  options: { signal?: AbortSignal | undefined; timeout?: number; limit?: number } = {},
+  options: { signal?: AbortSignal | undefined; timeout?: number; limit?: number; stdin?: string | Buffer } = {},
 ) {
   return new Promise<Buffer>((resolve, reject) => {
     const proc = execFile(
@@ -69,6 +74,8 @@ export function nativeRun(
         else resolve(stdout);
       },
     );
-    proc.stdin?.end();
+    // A tool can reject its arguments before consuming a bounded input.
+    proc.stdin?.on("error", () => reject(new Error("interrupted")));
+    proc.stdin?.end(options.stdin);
   });
 }
