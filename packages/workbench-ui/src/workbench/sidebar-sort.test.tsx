@@ -518,6 +518,53 @@ describe("WorkbenchSidebarBody default sort & calm recent-activity refresh", () 
     }
   });
 
+  it("opens a Threads draft on the project primary from another project, then follows the selected worktree", () => {
+    const { container, ui, newAgent, addWorkspace } = renderSidebar([], [], (root) => [
+      { ...root, id: "w-2", name: "Review", branch: "review", primary: false, worktree: true },
+      { ...root, branch: "trunk" },
+    ]);
+    act(() => {
+      chooseWorkbenchView(ui, "threads");
+      ui.getState().set(() => ({ ws: "outside" }));
+    });
+    const plus = () => fireEvent.click(container.querySelector(".sb-project-create")!);
+    plus();
+    expect(newAgent).toHaveBeenCalledWith("w-1");
+    expect(screen.queryByRole("menu")).toBeNull();
+    fireEvent.click(container.querySelector(".sb-inline-cta")!);
+    expect(newAgent).toHaveBeenNthCalledWith(2, "w-1");
+
+    act(() => ui.getState().set(() => ({ ws: "w-2" })));
+    plus();
+    expect(newAgent).toHaveBeenNthCalledWith(3, "w-2");
+    expect(addWorkspace).not.toHaveBeenCalled();
+  });
+
+  it("uses the available project default even when a filter only shows an unavailable checkout", () => {
+    const { container, ui, newAgent } = renderSidebar([], [], (root) => [
+      { ...root, name: "offline", unavailable: "Missing folder" },
+      { ...root, id: "archived", archived: true },
+      { ...root, id: "w-2", name: "Review", primary: false, worktree: true },
+    ]);
+    act(() => {
+      chooseWorkbenchView(ui, "threads");
+      ui.getState().set(() => ({ filter: { workbench: "offline" } }));
+    });
+    fireEvent.click(container.querySelector(".sb-project-create")!);
+    expect(newAgent).toHaveBeenCalledWith("w-2");
+  });
+
+  it("still offers an explicit checkout in Worktrees when the project is not focused", () => {
+    const { container, newAgent } = renderSidebar([], [], (root) => [
+      root,
+      { ...root, id: "w-2", name: "Review", branch: "review", primary: false, worktree: true },
+    ]);
+    fireEvent.click(container.querySelector(".sb-project-create")!);
+    expect(newAgent).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("menuitem", { name: /Review/ }));
+    expect(newAgent).toHaveBeenCalledWith("w-2");
+  });
+
   it("keeps project counts, creation targets and subtask disclosures when regrouping", () => {
     const { container, ui, newAgent, addWorkspace } = renderSidebar(
       [
