@@ -10,7 +10,7 @@ export async function runNative(
   instance: string,
   action: NativeOperation,
   signal: AbortSignal,
-  progress?: (component: NonNullable<NativeResult["component"]>) => void,
+  progress?: (result: NativeResult) => void,
 ): Promise<NativeResult["state"]> {
   const key = { instance, commandId: newCommandId() };
   let result: NativeResult | undefined;
@@ -28,15 +28,16 @@ export async function waitNative(
   kind: NativeOperation["kind"],
   signal: AbortSignal,
   initial?: NativeResult,
-  progress?: (component: NonNullable<NativeResult["component"]>) => void,
+  progress?: (result: NativeResult) => void,
 ): Promise<NativeResult["state"]> {
   let result = initial;
   const deadline = Date.now() + (kind === "install" ? 1800000 : 210000);
   let polls = 0;
   let failures = 0;
   while (!signal.aborted && Date.now() < deadline) {
+    if (result && (result.instance !== key.instance || result.commandId !== key.commandId)) return "unknown";
+    if (result) progress?.(result);
     if (result && result.state !== "running") return result.state;
-    if (result?.component) progress?.(result.component);
     const delay =
       kind === "install"
         ? Math.min(3000, 1000 + polls++ * 250)

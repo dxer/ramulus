@@ -1,8 +1,10 @@
 import { z } from "zod";
 
-export const NativeInstallId = z.enum(["gh", "android", "adb", "emulator", "axe", "androidKit"]);
+export const NativeUtility = z.enum(["delta"]);
+export const NativePackage = z.enum(["gh", "android", "adb", "emulator", "axe", ...NativeUtility.options]);
+export type NativePackage = z.infer<typeof NativePackage>;
+export const NativeInstallId = z.enum([...NativePackage.options, "androidKit"]);
 export type NativeInstallId = z.infer<typeof NativeInstallId>;
-const NativePackage = z.enum(["gh", "android", "adb", "emulator", "axe"]);
 export const NativeInstallPlan = z.object({
   id: NativeInstallId,
   method: z.enum(["google", "brew", "winget", "sdk", "sdkmanager", "axe"]),
@@ -67,6 +69,15 @@ export type NativeDeviceAction = z.infer<typeof NativeDeviceAction>;
 export const NativeOperation = z.union([
   NativeDeviceAction,
   z.strictObject({ kind: z.literal("install"), id: NativeInstallId }),
+  z.strictObject({
+    kind: z.literal("install"),
+    id: z.literal("batch"),
+    packages: z
+      .array(NativePackage)
+      .min(1)
+      .max(NativePackage.options.length)
+      .refine((ids) => new Set(ids).size === ids.length),
+  }),
 ]);
 export type NativeOperation = z.infer<typeof NativeOperation>;
 export const NativeOperationKey = z.strictObject({
@@ -75,9 +86,15 @@ export const NativeOperationKey = z.strictObject({
 });
 export const NativeRequest = NativeOperationKey.extend({ action: NativeOperation });
 export type NativeRequest = z.infer<typeof NativeRequest>;
+export const NativeInstallItem = z.object({
+  id: NativePackage,
+  state: z.enum(["waiting", "running", "ok", "present", "manual", "failed", "unknown", "unavailable"]),
+});
+export type NativeInstallItem = z.infer<typeof NativeInstallItem>;
 export const NativeResult = NativeOperationKey.extend({
   state: z.enum(["running", "ok", "failed", "unavailable", "busy", "manual", "unknown", "conflict"]),
-  installing: NativeInstallId.optional(),
+  installing: NativeInstallId.or(z.literal("batch")).optional(),
+  items: z.array(NativeInstallItem).max(NativePackage.options.length).optional(),
   component: NativePackage.optional(),
 });
 export type NativeResult = z.infer<typeof NativeResult>;

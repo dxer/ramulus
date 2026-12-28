@@ -1,13 +1,14 @@
 import { randomUUID } from "node:crypto";
 import type { NativeOperation, NativeRequest, NativeResult } from "@ramulus/core";
+import type { RuntimeManager } from "./manager.ts";
 import { controlDevice, SimulatorScreens } from "./native-devices.ts";
-import { installNative } from "./native-installer.ts";
+import { type InstallProgress, installNative } from "./native-installer.ts";
 
 type Key = Pick<NativeRequest, "instance" | "commandId">;
 type Entry = { payload: string; result: NativeResult; lock: string; done?: Promise<void> };
 type Execute = (
   input: NativeOperation,
-  progress: (component: NonNullable<NativeResult["component"]>) => void,
+  progress: InstallProgress,
   screens: SimulatorScreens,
 ) => Promise<NativeResult["state"]>;
 
@@ -67,13 +68,18 @@ export class NativeOperations {
       ...key,
       state: "running",
       ...(action.kind === "install" ? { installing: action.id } : {}),
+      ...(action.kind === "install" && action.id === "batch"
+        ? { items: action.packages.map((id) => ({ id, state: "waiting" as const })) }
+        : {}),
     };
     const pending: Entry = { payload, lock, result };
     this.entries.set(commandId, pending);
     pending.done = this.execute(
       action,
-      (component) => {
+      (component, state = "running") => {
         result.component = component;
+        const item = result.items?.find((entry) => entry.id === component);
+        if (item) item.state = state;
       },
       this.screens,
     ).then(
@@ -93,14 +99,19 @@ export class NativeOperations {
   }
 }
 
-type Manager = { resolveEnv: () => NodeJS.ProcessEnv; nativeBinDir: string };
+type Manager = Pick<RuntimeManager, "resolveEnv" | "nativeBinDir">;
 const sessions = new WeakMap<Manager, NativeOperations>();
 export function nativeOperations(manager: Manager) {
   let existing = sessions.get(manager);
   if (!existing) {
     existing = new NativeOperations((action, progress, screens) =>
       action.kind === "install"
-        ? installNative(action.id, manager.resolveEnv(), manager.nativeBinDir, progress)
+        ? installNative(
+            action.id === "batch" ? action.packages : action.id,
+            manager.resolveEnv(),
+            manager.nativeBinDir,
+            progress,
+          )
         : controlDevice(manager.resolveEnv(), action, screens),
     );
     sessions.set(manager, existing);
