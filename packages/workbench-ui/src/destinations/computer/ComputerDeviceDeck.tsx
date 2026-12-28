@@ -1,14 +1,13 @@
 // Act 1 · Device Deck: warm, generous-radius spatial gallery of paired Remote Computers & Local Host.
 // Surfaces live route/RTT, OS + hardware encoder, active sessions & Handoff alerts, and 1-tap Enter Desktop.
-import { type HostSourceSummary, newCommandId } from "@ramulus/client";
-import { type BrowserSession, type ComputerSession, splitHostScope } from "@ramulus/core";
+import { type BrowserSession, splitHostScope } from "@ramulus/core";
 import { type ReactNode, useEffect, useId, useState } from "react";
 import { openComputerWizard } from "../../computer/ComputerWizard.tsx";
+import { EndSessionButton } from "../../computer/EndSessionButton.tsx";
 import { getSessionThumbnail, subscribeSessionThumbnails } from "../../computer/host-helpers.ts";
 import { openLiveEntry } from "../../computer/LiveEntry.tsx";
 import { liveEntryLabel, liveSessionsForEntry } from "../../computer/live-entry.ts";
-import { formatUserError } from "../../errors.ts";
-import { runCommand, useHostTree } from "../../host.tsx";
+import { useHostTree } from "../../host.tsx";
 import { useT } from "../../i18n.tsx";
 import { Icon } from "../../icons.tsx";
 import { openPairRemoteHostDialog } from "../../settings/host/HostConnections.tsx";
@@ -26,11 +25,6 @@ import { useComputerDestStore } from "./store.ts";
 import { type ComputerHostEntry, useComputerFleet } from "./use-host-computers.ts";
 
 const EMPTY_BROWSERS: readonly BrowserSession[] = [];
-
-interface SessionClosure {
-  commandId: string;
-  busy: boolean;
-}
 
 function osDisplayLabel(platform: string | undefined, arch: string | undefined): string | null {
   if (!platform) return null;
@@ -76,7 +70,6 @@ export function ComputerDeviceDeck() {
   } = useComputerFleet({ probe: true });
   const [refreshing, setRefreshing] = useState(false);
   const [recheckingKey, setRecheckingKey] = useState<string | null>(null);
-  const [closures, setClosures] = useState<ReadonlyMap<string, SessionClosure>>(() => new Map());
   const [, setThumbTick] = useState(0);
   const browserSessions = useHostTree((s) => s.browserSessions ?? EMPTY_BROWSERS);
   const tabHidden = useTabHidden();
@@ -128,102 +121,6 @@ export function ComputerDeviceDeck() {
 
   const browserTitle = (session: BrowserSession) =>
     session.customTitle || session.title || (session.url ? displayHost(session.url) : t("browser.newTab"));
-
-  const setClosure = (sessionId: string, closure: SessionClosure | null) => {
-    setClosures((previous) => {
-      const next = new Map(previous);
-      if (closure) next.set(sessionId, closure);
-      else next.delete(sessionId);
-      return next;
-    });
-  };
-
-  const renderCloseButton = (
-    session: ComputerSession | BrowserSession,
-    name: string,
-    descriptionId: string,
-    source: HostSourceSummary,
-  ) => {
-    const desktop = "target" in session;
-    const label = t(desktop ? "sessions.endSession" : "computer.dest.closeBrowser");
-    const pending = closures.get(session.id);
-    const isRetry = Boolean(pending && !pending.busy);
-    const accessibleLabel = isRetry ? t("common.retry") : label;
-
-    const close = async () => {
-      const sessionId = session.id;
-      const type = desktop ? "computer.session.close" : "browser.session.close";
-      const commandId = pending?.commandId ?? newCommandId();
-      const command = { type, commandId, sessionId } as const;
-      let unresolved = Boolean(pending);
-      setClosure(sessionId, { commandId, busy: true });
-      try {
-        if (
-          !pending &&
-          !(await api.overlays.confirm({
-            title: t(desktop ? "computer.dest.closeDesktopTitle" : "computer.dest.closeBrowserTitle", { name }),
-            body: t(desktop ? "computer.dest.closeDesktopBody" : "computer.dest.closeBrowserBody"),
-            ok: label,
-            danger: true,
-          }))
-        ) {
-          return;
-        }
-        let receipt = pending ? await api.host.recoverReceipt?.(command) : null;
-        if (!receipt) {
-          const result = await runCommand(api.host, type, { sessionId }, commandId);
-          receipt = result.receipt;
-          unresolved = result.transportUnknown;
-          if (unresolved) {
-            receipt = await api.host.recoverReceipt?.(command).catch(() => null);
-            unresolved = !receipt;
-          }
-          if (!receipt && result.error) api.overlays.toast(result.error, { kind: "err" });
-        }
-        if (receipt) {
-          unresolved = false;
-          if (receipt.status === "rejected") {
-            api.overlays.toast(formatUserError(receipt.error ?? receipt.status, t), { kind: "err" });
-          }
-        }
-      } catch (err) {
-        api.overlays.toast(formatUserError(err, t), { kind: "err" });
-      } finally {
-        setClosure(sessionId, unresolved ? { commandId, busy: false } : null);
-      }
-    };
-
-    if (isRetry) {
-      return (
-        <button
-          type="button"
-          className="btn sm comp-deck-close is-retry"
-          disabled={!source.enabled || source.connection !== "live"}
-          aria-label={accessibleLabel}
-          aria-describedby={descriptionId}
-          onClick={() => void close()}
-        >
-          <Icon name="reload" cls="xs" />
-          <span>{accessibleLabel}</span>
-        </button>
-      );
-    }
-
-    return (
-      <button
-        type="button"
-        className="ibtn sm comp-deck-close is-icon"
-        disabled={!source.enabled || source.connection !== "live" || pending?.busy}
-        aria-label={accessibleLabel}
-        aria-describedby={descriptionId}
-        aria-busy={pending?.busy || undefined}
-        data-tip={label}
-        onClick={() => void close()}
-      >
-        {pending?.busy ? <span className="spin" aria-hidden="true" /> : <Icon name="x" cls="xs" />}
-      </button>
-    );
-  };
 
   const renderCard = (entry: ComputerHostEntry) => {
     const { source, canView, canControl, sessions } = entry;
@@ -458,12 +355,21 @@ export function ComputerDeviceDeck() {
                           </span>
                         </span>
                       </button>
-                      {canControl ? renderCloseButton(sess, name, descriptionId, source) : null}
+                      {canControl ? (
+                        <EndSessionButton
+                          session={sess}
+                          name={name}
+                          descriptionId={descriptionId}
+                          disabled={!source.enabled || source.connection !== "live"}
+                        />
+                      ) : null}
                     </li>
                   );
                 })}
               </ul>
-              <p className="comp-deck-hint">{t("computer.dest.sessionsStayOpen")}</p>
+              {desktopSession || liveSessionCount > 0 ? (
+                <p className="comp-deck-hint">{t("computer.dest.sessionsStayOpen")}</p>
+              ) : null}
             </div>
           ) : null}
 
@@ -744,7 +650,14 @@ export function ComputerDeviceDeck() {
                           </div>
                           <span className="ell mono">{bs.url || "about:blank"}</span>
                         </div>
-                        {canClose ? renderCloseButton(bs, name, descriptionId, source) : null}
+                        {canClose ? (
+                          <EndSessionButton
+                            session={bs}
+                            name={name}
+                            descriptionId={descriptionId}
+                            disabled={!source.enabled || source.connection !== "live"}
+                          />
+                        ) : null}
                       </div>
                       <div className="comp-deck-browser-acts">
                         <button type="button" className="btn sm primary" onClick={() => openBrowserSession(bs)}>

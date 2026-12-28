@@ -27,6 +27,7 @@ import {
 } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { assignmentCompanion } from "../companion/companion-ref.ts";
+import { endSession as endComputerSession } from "../computer/EndSessionButton.tsx";
 import { formatUserError } from "../errors.ts";
 import { useHostLabels } from "../host/display-names.ts";
 import { connectionIssue, isQuietReconnect, useConnectionOverview } from "../host/use-connection-state.ts";
@@ -812,9 +813,7 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
           .catch((err) => api.overlays.toast(formatUserError(err, t), { kind: "err" }));
         return;
       }
-      void api.host.client.computer
-        ?.closeSession(item.id)
-        .catch((err) => api.overlays.toast(formatUserError(err, t), { kind: "err" }));
+      if (item.computer) void endComputerSession(api, item.computer);
     },
     [api, t],
   );

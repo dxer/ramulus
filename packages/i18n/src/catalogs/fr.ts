@@ -4933,7 +4933,7 @@ export const fr: Record<keyof typeof zhCN, string> = {
     "Connectez-vous aux machines distantes appairées ou aux écrans locaux en immersion sans distraction.",
   "computer.dest.pairDevice": "Appairer un ordinateur",
   "computer.dest.devices": "Appareils",
-  "computer.dest.liveSessions": "Bureaux actifs",
+  "computer.dest.liveSessions": "Sessions de bureau",
   "computer.dest.myDevices": "Mes ordinateurs",
   "computer.dest.thisDevice": "Cet ordinateur",
   "computer.dest.remoteDevice": "Distant",
@@ -4963,7 +4963,7 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "computer.dest.displayCount": "{count, plural, one {# écran} other {# écrans}}",
   "computer.dest.displays": "Écrans",
   "computer.dest.windows": "Fenêtres",
-  "computer.dest.noSessions": "Aucun bureau actif",
+  "computer.dest.noSessions": "Aucune session de bureau",
   "computer.dest.noSessionsHint": "Choisissez un ordinateur dans Appareils pour démarrer une session immersive.",
   "computer.dest.emptyDevicesTitle": "Aucun ordinateur prêt pour l’instant",
   "computer.dest.emptyDevicesBody":

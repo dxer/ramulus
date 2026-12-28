@@ -2170,6 +2170,30 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
     expect(screen.queryByText("Restore performance defaults")).toBeNull();
   });
 
+  it("closes the stopped Workbench tab and returns to the previous tab without ending the session", async () => {
+    let api!: ShellApi;
+    render(
+      <TestHarness
+        onReady={(shell) => {
+          api = shell;
+        }}
+      >
+        <ComputerTabView sessionId="cs-fx-1" />
+      </TestHarness>,
+    );
+    const stop = await screen.findByRole("button", { name: /Emergency Stop/i });
+    act(() => {
+      api.openTab("agent:a-scroll");
+      api.openTab("computer:cs-fx-1");
+    });
+    expect(api.activeKey()).toBe("computer:cs-fx-1");
+    fireEvent.click(stop);
+    await waitFor(() => expect(api.activeKey()).toBe("agent:a-scroll"));
+    expect(api.host.getState().computerSessions).toContainEqual(
+      expect.objectContaining({ id: "cs-fx-1", state: "stopped" }),
+    );
+  });
+
   it("keeps takeover and emergency stop visible while display settings live in the controls menu", async () => {
     const { container } = render(
       <TestHarness>
@@ -2226,7 +2250,12 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
 
     const stopBtn = screen.getByRole("button", { name: /Emergency Stop/i });
     fireEvent.click(stopBtn);
-    await waitFor(() => expect(container.querySelector(".comp-banner.is-stopped")).toBeTruthy());
+    const stopped = within(await screen.findByRole("alert"));
+    await waitFor(() =>
+      expect(stopped.getByRole<HTMLButtonElement>("button", { name: "Resume session" }).disabled).toBe(false),
+    );
+    expect(stopped.getByRole("button", { name: "End session" })).toBeTruthy();
+    expect(container.querySelector(".comp-l1-bar, .comp-canvas-stage")).toBeNull();
   });
 
   it("keeps audio available without offering an ineffective fullscreen toggle in phone landscape", async () => {

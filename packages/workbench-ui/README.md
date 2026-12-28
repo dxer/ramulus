@@ -210,7 +210,9 @@ The Computer decode worker draws isolated updates immediately when due and align
 
 The Workbench tab and Computer destination load Viewer layout styles with the shared stage. If an H.264 decoder consumes pending frames without producing output, the Viewer requests a fresh keyframe and prefers software decoding where the browser supports it.
 
-During decoder congestion, the viewer lets queued work drain before requesting a recovery keyframe. If the first frame is delayed or the browser cannot decode the stream, the visible viewer requests a fresh frame and shows a periodically updated preview from the same Computer session. Painting a stream frame cancels the preview request.
+During decoder congestion, the viewer lets queued work drain before requesting a recovery keyframe. If the first frame is delayed or the browser cannot decode the stream, the visible viewer requests a fresh frame and shows a periodically updated preview from the same Computer session. After eight seconds without a new picture on an active WebSocket stream, the viewer requests a keyframe. A static desktop that responds needs no further checks until the picture changes. If four more seconds pass without a frame, the viewer pauses input and shows the same read-only preview. A new stream frame cancels the preview request.
+
+**End session** asks for confirmation because it disconnects everyone viewing the desktop. The viewer stays open until the Host reports that the session has ended. If the reply is lost, retrying checks the original command receipt. **Emergency stop** blocks input immediately. Once the Host confirms the stop, the viewer returns to the device list or closes its Workbench tab. Reopen the stopped session to resume or end it. If confirmation is missing, the viewer stays open for retry.
 
 Submitting the first prompt opens the conversation layout immediately. The Workbench keeps the local message visible until the Host projects the corresponding input and reuses the same thread entry keys when reconciling pending and confirmed turns.
 

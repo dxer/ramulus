@@ -4883,7 +4883,7 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "computer.dest.subtitle": "Conecte-se a máquinas remotas pareadas ou telas locais com imersão sem distrações.",
   "computer.dest.pairDevice": "Parear computador",
   "computer.dest.devices": "Dispositivos",
-  "computer.dest.liveSessions": "Áreas de trabalho ativas",
+  "computer.dest.liveSessions": "Sessões de área de trabalho",
   "computer.dest.myDevices": "Meus computadores",
   "computer.dest.thisDevice": "Este computador",
   "computer.dest.remoteDevice": "Remoto",
@@ -4911,7 +4911,7 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "computer.dest.displayCount": "{count, plural, one {# monitor} other {# monitores}}",
   "computer.dest.displays": "Monitores",
   "computer.dest.windows": "Janelas",
-  "computer.dest.noSessions": "Nenhuma área de trabalho ativa",
+  "computer.dest.noSessions": "Nenhuma sessão de área de trabalho",
   "computer.dest.noSessionsHint": "Escolha qualquer computador em Dispositivos para iniciar uma sessão imersiva.",
   "computer.dest.emptyDevicesTitle": "Nenhum computador pronto ainda",
   "computer.dest.emptyDevicesBody":

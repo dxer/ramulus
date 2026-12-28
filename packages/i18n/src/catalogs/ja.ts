@@ -4811,7 +4811,7 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "computer.dest.subtitle": "ペアリング済みのリモートマシンやローカル画面に接続し、集中できる没入環境で操作できます。",
   "computer.dest.pairDevice": "PC をペアリング",
   "computer.dest.devices": "デバイス",
-  "computer.dest.liveSessions": "アクティブなデスクトップ",
+  "computer.dest.liveSessions": "デスクトップセッション",
   "computer.dest.myDevices": "自分の PC",
   "computer.dest.thisDevice": "この PC",
   "computer.dest.remoteDevice": "リモート",
@@ -4838,7 +4838,7 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "computer.dest.displayCount": "ディスプレイ {count} 台",
   "computer.dest.displays": "ディスプレイ",
   "computer.dest.windows": "ウィンドウ",
-  "computer.dest.noSessions": "アクティブなデスクトップはありません",
+  "computer.dest.noSessions": "デスクトップセッションはありません",
   "computer.dest.noSessionsHint": "「デバイス」から任意の PC を選択して、イマーシブセッションを開始できます。",
   "computer.dest.emptyDevicesTitle": "利用可能な PC がまだありません",
   "computer.dest.emptyDevicesBody":
