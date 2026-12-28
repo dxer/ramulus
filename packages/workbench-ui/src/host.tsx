@@ -9,7 +9,7 @@ import {
   type HostState,
   type HostStore,
 } from "@ramulus/client";
-import type { CommandInput, CommandType, Item, Receipt } from "@ramulus/core";
+import type { CommandInput, CommandType, Item, Receipt, SnapshotGroup } from "@ramulus/core";
 import {
   type Context,
   createContext,
@@ -273,13 +273,25 @@ export function useEnsureExecutorModels(enabled = true, executor?: string): void
  * Lazily hydrates deferred secondary snapshot slices (`library`, `reports`, `runs`, `specs`,
  * `vaultCredentials`, `agentProfiles`, `executorBindings`, `notifications`) on demand when `enabled` is true.
  */
-export function useEnsureDeferredSnapshot(enabled = true): void {
+export function useEnsureDeferredSnapshot(enabled = true, group?: SnapshotGroup, also?: SnapshotGroup): void {
   const store = useOptionalHostStore();
-  const needsHydration = useOptionalHostTree((s) => s.deferredSlicesHydrated === false, false);
+  const pending = useOptionalHostTree((s) => (s.deferredSlicesHydrated === false ? s.host : null), null);
   useEffect(() => {
-    if (!enabled || !needsHydration || !store?.ensureDeferredSnapshot) return;
-    void store.ensureDeferredSnapshot().catch(() => {});
-  }, [enabled, needsHydration, store]);
+    if (!enabled || !pending || !store?.ensureDeferredSnapshot) return;
+    void store.ensureDeferredSnapshot(undefined, group ? (also ? [group, also] : [group]) : undefined).catch(() => {});
+  }, [enabled, pending, store, group, also]);
+}
+
+export function useEnsureExecutorSetup(hostKey: string, connected: boolean): void {
+  const store = useOptionalHostStore();
+  const pending = useOptionalHostTree((s) => {
+    const state = store?.directory?.hostState?.(hostKey) ?? s;
+    return state.executors.some((info) => info.deferredSetup) ? state.host : null;
+  }, null);
+  useEffect(() => {
+    if (!connected || !pending || !store?.ensureExecutorSetup) return;
+    void store.ensureExecutorSetup(hostKey).catch(() => {});
+  }, [connected, pending, store, hostKey]);
 }
 
 export interface CommandOutcome {

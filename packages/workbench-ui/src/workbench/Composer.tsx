@@ -820,7 +820,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
   const catalog = useActiveExecutorCatalog(exec, !hidden, {
     hydrate: true,
   });
-  useEnsureDeferredSnapshot(!hidden && (trigger?.kind === "/" || /^\s*\//.test(draft)));
+  useEnsureDeferredSnapshot(!hidden && (trigger?.kind === "/" || /^\s*\//.test(draft)), "library");
 
   // Boost open file tabs and Git changed files in @ completion.
   const openFilePaths = useMemo(

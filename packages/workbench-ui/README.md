@@ -30,6 +30,8 @@ Running badges, tool icons, activity labels and progress indicators animate whil
 
 Tabs, the sidebar and the tray share the latest Agent list and ID index per Host store. Usage-only updates keep the same rows. A tab reads its own Agent and continues to receive changes to its title, status and permissions. Live usage displays read the current SDK state separately.
 
+The mobile Hub warms saved conversations from local storage as cards enter view and starts the Host read on pointer-down. A conversation starts prefetching earlier history only while the window is in the foreground and the reader has left the live tail. Spec, Plans and Graph views request activity data independently of the Library. Slash commands and Library tools load entries on demand. Agent and account settings request setup details for the selected Host. The sign-in wizard waits for matching methods and offers retry on failure.
+
 [Trusted device management](../../docs/en/architecture/remote-device-access.md) — The Library keeps permitted data visible on paired devices and skips operator-only inventory requests. The device editor controls individual domains. Reviews stay bound to one Host and grant revision.
 
 Browser and Computer share the cursor badge and idle controls in Computer settings. A short session title such as “Check sign-in” helps distinguish concurrent tasks. Desktop binds a local browser guest to its Host-local session ID. Remote and headless sessions use the owning Host's live frame. Browser draws above the guest or live frame, leaving the page and its screenshots unchanged. Taking control hides the Agent cursor.

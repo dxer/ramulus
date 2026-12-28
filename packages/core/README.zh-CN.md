@@ -104,6 +104,8 @@ Relay 身份请求可用 `RELAY_INITIAL_READ` 指定 `Routes.snapshot` 或 `Rout
 
 `goalState` 允许独立于 `goals` 观察目标。`SlashCommand` 可声明已验证的 `goalActions`，并在启动依赖只读模式排除的工具时标记 `goalRequiresTools`。
 
+`SnapshotDeferredPart` 将报告、运行记录、规格和通知归入 `activity`，账号配置归入 `accounts`，资料库条目归入 `library`。若有 `ExecutorInfo.deferredSetup`，空的方法列表表示尚未加载。展示登录方式前需按标识和版本匹配 `ExecutorSetup`。
+
 `Readiness.catalogExpiresAt` 记录已有目录何时需要在使用时重新验证。`executorCatalogNeedsRefresh` 区分原生探测与 `modelsOmitted` 精简数据的按需补全，并跳过等待登录、待安装和不支持目录的状态。
 
 适配器可以实现 `probeBackground` 供后台检查使用。用户选中执行器时，Host 可用完整的 `probe` 替代尚未结束的后台检查。`auth.readRateLimits` 的可选参数 `background` 允许适配器跳过可能触发凭据提示的自动额度查询。
