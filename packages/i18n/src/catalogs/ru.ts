@@ -4726,7 +4726,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
     "Сеанс рабочего стола недоступен. Запустите хост с локального рабочего стола или настройте виртуальный рабочий стол.",
   "computer.dest.autostartDisabled": "Автозапуск отключён. Запустите Computer на хосте или снова включите автозапуск.",
   "computer.dest.devices": "Устройства",
-  "computer.dest.liveSessions": "Активные рабочие столы",
+  "computer.dest.liveSessions": "Сеансы рабочего стола",
   "computer.dest.myDevices": "Мои компьютеры",
   "computer.dest.thisDevice": "Этот компьютер",
   "computer.dest.remoteDevice": "Удалённый",
@@ -4754,7 +4754,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "computer.dest.displayCount": "{count, plural, one {# дисплей} few {# дисплея} many {# дисплеев} other {# дисплея}}",
   "computer.dest.displays": "Дисплеи",
   "computer.dest.windows": "Окна",
-  "computer.dest.noSessions": "Нет активных рабочих столов",
+  "computer.dest.noSessions": "Нет сеансов рабочего стола",
   "computer.dest.noSessionsHint": "Выберите любой компьютер в разделе «Устройства», чтобы начать сеанс.",
   "computer.dest.emptyDevicesTitle": "Пока нет готовых компьютеров",
   "computer.dest.emptyDevicesBody":

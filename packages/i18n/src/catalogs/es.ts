@@ -4918,7 +4918,7 @@ export const es: Record<keyof typeof zhCN, string> = {
   "computer.dest.autostartDisabled":
     "El inicio automático está desactivado. Inicia Computer en el host o vuelve a activar el inicio automático.",
   "computer.dest.devices": "Dispositivos",
-  "computer.dest.liveSessions": "Escritorios activos",
+  "computer.dest.liveSessions": "Sesiones de escritorio",
   "computer.dest.myDevices": "Mis equipos",
   "computer.dest.thisDevice": "Este equipo",
   "computer.dest.remoteDevice": "Remoto",
@@ -4947,7 +4947,7 @@ export const es: Record<keyof typeof zhCN, string> = {
   "computer.dest.displayCount": "{count, plural, one {# pantalla} other {# pantallas}}",
   "computer.dest.displays": "Pantallas",
   "computer.dest.windows": "Ventanas",
-  "computer.dest.noSessions": "Sin escritorios activos",
+  "computer.dest.noSessions": "No hay sesiones de escritorio",
   "computer.dest.noSessionsHint": "Elige cualquier equipo en Dispositivos para iniciar una sesión inmersiva.",
   "computer.dest.emptyDevicesTitle": "Aún no hay equipos listos",
   "computer.dest.emptyDevicesBody":

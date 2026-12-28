@@ -4923,7 +4923,7 @@ export const de: Record<keyof typeof zhCN, string> = {
   "computer.dest.autostartDisabled":
     "Der Autostart ist aus. Starte Computer auf dem Host oder aktiviere den Autostart wieder.",
   "computer.dest.devices": "Geräte",
-  "computer.dest.liveSessions": "Aktive Desktops",
+  "computer.dest.liveSessions": "Desktop-Sitzungen",
   "computer.dest.myDevices": "Meine Computer",
   "computer.dest.thisDevice": "Dieser Computer",
   "computer.dest.remoteDevice": "Remote",
@@ -4953,7 +4953,7 @@ export const de: Record<keyof typeof zhCN, string> = {
   "computer.dest.displayCount": "{count, plural, one {# Bildschirm} other {# Bildschirme}}",
   "computer.dest.displays": "Bildschirme",
   "computer.dest.windows": "Fenster",
-  "computer.dest.noSessions": "Keine aktiven Desktops",
+  "computer.dest.noSessions": "Keine Desktop-Sitzungen",
   "computer.dest.noSessionsHint": "Wähle einen Computer unter „Geräte“ aus, um eine immersive Sitzung zu starten.",
   "computer.dest.emptyDevicesTitle": "Noch keine Computer bereit",
   "computer.dest.emptyDevicesBody":

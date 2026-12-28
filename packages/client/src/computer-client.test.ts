@@ -247,6 +247,90 @@ describe("ComputerClient REST & stream negotiation", () => {
     expect(calls.some((c) => c.url === "/api/computer/targets?app=Demo")).toBe(true);
   });
 
+  it.each([
+    { shutdown: "daemon_shutdown", code: 4403, reason: "Device grant revoked" },
+    { shutdown: "Host shutting down", code: 1001, reason: "Computer session closed" },
+  ])(
+    "keeps a responsive viewer across lost probes and recovers from $shutdown but respects $reason",
+    async ({ shutdown, code, reason }) => {
+      vi.useFakeTimers();
+      const sockets: ViewerSocket[] = [];
+      class ViewerSocket extends EventTarget {
+        readyState = 1;
+        send = vi.fn();
+        close = vi.fn();
+        constructor() {
+          super();
+          sockets.push(this);
+          queueMicrotask(() => this.dispatchEvent(new Event("open")));
+        }
+        receive(data: Uint8Array | string) {
+          this.dispatchEvent(new MessageEvent("message", { data }));
+        }
+      }
+      const client = createComputerClient({
+        baseUrl: "http://127.0.0.1:4317",
+        request: async () => Response.json({ ticket: "ticket", expiresAt: Date.now() + 30_000, wsPath: "/stream" }),
+      });
+      const onClose = vi.fn();
+      const onTerminalError = vi.fn();
+      const conn = client.connectStream(
+        "cs-1",
+        { onFrame: vi.fn(), onClose, onTerminalError },
+        {
+          WebSocketImpl: ViewerSocket as unknown as typeof WebSocket,
+        },
+      );
+      try {
+        await vi.advanceTimersByTimeAsync(0);
+        const ws = sockets[0]!;
+        ws.receive(JSON.stringify({ type: "stream.pong", id: 1 }));
+        expect(conn.rttMs).not.toBeNull();
+        await vi.advanceTimersByTimeAsync(3000);
+        for (let seq = 1; seq <= 3; seq++) {
+          ws.receive(makeMediaPacket(seq, 1));
+          await vi.advanceTimersByTimeAsync(3000);
+        }
+        expect(conn.rttMs).toBeNull();
+        expect(ws.close).not.toHaveBeenCalled();
+        // An idle window still sends pipeline reports even without new pixels.
+        ws.receive(
+          JSON.stringify({
+            type: "stream.stats",
+            fps: 0,
+            encodeUs: 0,
+            bitrateBps: 0,
+            geometryEpoch: 1,
+            droppedFrames: 0,
+            idlePaused: false,
+          }),
+        );
+        await vi.advanceTimersByTimeAsync(3000);
+        ws.receive("invalid");
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(onClose).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(onClose).toHaveBeenCalledExactlyOnceWith("probe_timeout");
+        expect(ws.close).toHaveBeenCalledOnce();
+        await vi.advanceTimersByTimeAsync(150);
+        expect(sockets).toHaveLength(2);
+        sockets[1]!.dispatchEvent(Object.assign(new Event("close"), { code: 1001, reason: shutdown }));
+        await vi.advanceTimersByTimeAsync(1_500);
+        expect(sockets).toHaveLength(3);
+        expect(onTerminalError).not.toHaveBeenCalled();
+        sockets[2]!.dispatchEvent(Object.assign(new Event("close"), { code, reason }));
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(onTerminalError).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining(code === 4403 ? { message: reason, status: 403 } : { message: reason }),
+        );
+        expect(sockets).toHaveLength(3);
+      } finally {
+        conn.close();
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("negotiates Path A Binary WS on loopback via single-use stream-ticket and decodes binary packets", async () => {
     const sent: Uint8Array[] = [];
     class FakeWebSocket extends EventTarget {
@@ -977,17 +1061,19 @@ describe("ComputerClient weak-network & direct LAN/Tailscale optimizations", () 
     const postedIce: unknown[] = [];
     const keyframes = vi.fn();
 
+    let controlChannel!: EventTarget;
     class EarlyCandidateRtc extends EventTarget {
       iceConnectionState = "checking";
       connectionState = "connecting";
       addTransceiver() {}
-      createDataChannel() {
+      createDataChannel(label: string) {
         const dc = new EventTarget() as EventTarget & {
           binaryType: string;
           readyState: string;
           send: () => void;
           close: () => void;
         };
+        if (label === "control") controlChannel = dc;
         dc.binaryType = "arraybuffer";
         dc.readyState = "open";
         dc.send = (...messages: string[]) => {
@@ -1036,9 +1122,10 @@ describe("ComputerClient weak-network & direct LAN/Tailscale optimizations", () 
       present = resolve;
     });
     const prepareVideoTrack = vi.fn(() => ready);
+    const onControlLost = vi.fn();
     const conn = client.connectStream(
       "cs-1",
-      { onFrame: () => {}, onTransportChange: (t) => transports.push(t) },
+      { onFrame: () => {}, onTransportChange: (t) => transports.push(t), onClose: onControlLost },
       {
         RTCPeerConnectionImpl: EarlyCandidateRtc as unknown as typeof RTCPeerConnection,
         reconnect: false,
@@ -1059,6 +1146,10 @@ describe("ComputerClient weak-network & direct LAN/Tailscale optimizations", () 
       candidate: { candidate: "candidate:early-1", sdpMid: "0", sdpMLineIndex: 0 },
     });
     expect(conn.rttMs).toBeNull();
+    // Losing the reliable channel ends this transport even when its video track survives.
+    controlChannel.dispatchEvent(new Event("close"));
+    expect(onControlLost).toHaveBeenCalledExactlyOnceWith("disconnected");
+    expect(conn.transport).toBeNull();
     conn.close();
 
     // The high-refresh preference uses straight binary media even with WebRTC available.

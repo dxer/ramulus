@@ -108,6 +108,131 @@ describe("Dedicated Computer Destination and touch viewer", () => {
     store.stop();
   });
 
+  it("keeps the viewer until the Host confirms closing the session, reusing an unresolved command", async () => {
+    const client = createFixtureClient({ latencyMs: 0, script: false });
+    const store = createHostStore(client);
+    await store.start();
+    try {
+      const command = vi.spyOn(store, "command");
+      const recover = vi.fn(async () => null);
+      store.recoverReceipt = recover;
+      const { container } = render(<Workbench store={store} platform={webPlatform()} storageKey={null} />);
+      chooseDestinationMenuItem(/^电脑/);
+      const sessionId = "cs-fx-1";
+      fireEvent.click(
+        await screen.findByText("Studio Display", { selector: ".comp-deck-sess-copy .ell" }, DEVICE_READY),
+      );
+      const button = await waitFor(() => {
+        const end = container.querySelector<HTMLButtonElement>(".comp-end-session");
+        expect(end?.disabled).toBe(false);
+        return end!;
+      });
+      const confirm = async (label: string) => {
+        fireEvent.click(button);
+        const dialog = await screen.findByRole("dialog", { name: "结束「Studio Display」？" });
+        fireEvent.click(within(dialog).getByRole("button", { name: label }));
+      };
+      await confirm("取消");
+      await waitFor(() => expect(button.disabled).toBe(false));
+      expect(command).not.toHaveBeenCalled();
+      command.mockImplementationOnce(async (_type, _input, commandId) => {
+        throw new CommandOutcomeUnknownError(commandId!, new Error("Response lost"));
+      });
+      await confirm("结束会话");
+      await waitFor(() => expect(recover).toHaveBeenCalledOnce());
+      expect(useComputerDestStore.getState().route).toEqual({ view: "session", sessionId });
+      const originalId = command.mock.calls[0]?.[2];
+      expect(originalId).toBeTruthy();
+      expect(recover).toHaveBeenCalledWith({ type: "computer.session.close", sessionId, commandId: originalId });
+      await waitFor(() => expect(button.disabled).toBe(false));
+      fireEvent.click(button);
+      await waitFor(() => expect(useComputerDestStore.getState().route).toEqual({ view: "deck" }));
+      expect(command).toHaveBeenLastCalledWith("computer.session.close", { sessionId }, originalId);
+      expect(store.getState().computerSessions).toEqual([]);
+    } finally {
+      store.stop();
+      client.dispose();
+    }
+  });
+
+  it("leaves immersion on a confirmed stop and lets the operator reopen and resume the same session", async () => {
+    const client = createFixtureClient({ latencyMs: 0, script: false });
+    const store = createHostStore(client);
+    // The first request updates the projection but returns a legacy reply without a matching receipt.
+    const send = client.computer.emergencyStop.bind(client.computer);
+    const stop = vi.spyOn(client.computer, "emergencyStop").mockImplementationOnce((id) => send(id));
+    const resume = vi.spyOn(client.computer, "resumeSession");
+    await store.start();
+    try {
+      const { container } = render(<Workbench store={store} platform={webPlatform()} storageKey={null} />);
+      chooseDestinationMenuItem(/^电脑/);
+      const open = async () =>
+        fireEvent.click(
+          await screen.findByText("Studio Display", { selector: ".comp-deck-sess-copy .ell" }, DEVICE_READY),
+        );
+      await open();
+      fireEvent.click(await screen.findByRole("button", { name: "沉浸全屏" }));
+      await waitFor(() => expect(container.querySelector('.app[data-computer-immersive="true"]')).toBeTruthy());
+      fireEvent.click(container.querySelector(".comp-l1-stop")!);
+      const retry = await screen.findByRole("button", { name: "重试" });
+      expect(store.getState().computerSessions?.[0]?.state).toBe("stopped");
+      expect(useComputerDestStore.getState().route).toEqual({ view: "session", sessionId: "cs-fx-1" });
+      expect(screen.queryByRole("button", { name: "恢复会话" })).toBeNull();
+      fireEvent.click(retry);
+      await waitFor(() => expect(useComputerDestStore.getState().route).toEqual({ view: "deck" }));
+      expect(container.querySelector('.app[data-computer-immersive="true"]')).toBeNull();
+      expect(await screen.findByText("已紧急停止", { selector: ".comp-deck-sess-state" })).toBeTruthy();
+      expect(screen.getByRole("list", { name: "桌面会话" })).toBeTruthy();
+      expect(container.querySelector(".comp-deck-hint")).toBeNull();
+      expect(stop).toHaveBeenCalledTimes(2);
+      expect(resume).not.toHaveBeenCalled();
+
+      await open();
+      fireEvent.click(await screen.findByRole("button", { name: "恢复会话" }));
+      await waitFor(() =>
+        expect(container.querySelector('.comp-dest-warm-slot[data-active="true"] .comp-l1-bar')).toBeTruthy(),
+      );
+      expect(resume).toHaveBeenCalledExactlyOnceWith("cs-fx-1");
+      // A stop from a different client arrives through the Host projection alone.
+      await act(async () => {
+        await client.computer.emergencyStop("cs-fx-1");
+      });
+      await waitFor(() => expect(useComputerDestStore.getState().route).toEqual({ view: "deck" }));
+      expect(resume).toHaveBeenCalledTimes(1);
+    } finally {
+      store.stop();
+      client.dispose();
+    }
+  });
+
+  it("keeps the new viewer open when a hidden session finishes stopping", async () => {
+    const client = createFixtureClient({ latencyMs: 0, script: false });
+    const other = await client.computer.openSession("win:101");
+    const store = createHostStore(client);
+    await store.start();
+    try {
+      const { container } = render(<Workbench store={store} platform={webPlatform()} storageKey={null} />);
+      chooseDestinationMenuItem(/^电脑/);
+      fireEvent.click(
+        await screen.findByText("Studio Display", { selector: ".comp-deck-sess-copy .ell" }, DEVICE_READY),
+      );
+      await waitFor(() => expect(container.querySelector(".comp-l1-stop")).toBeTruthy());
+      act(() => useComputerDestStore.getState().openSession(other.id));
+      await act(async () => {
+        await client.computer.emergencyStop("cs-fx-1");
+      });
+      await waitFor(() =>
+        expect(container.querySelector('.comp-dest-warm-slot[data-active="false"] .comp-stopped')).toBeTruthy(),
+      );
+      expect(useComputerDestStore.getState().route).toEqual({ view: "session", sessionId: other.id });
+      act(() => useComputerDestStore.getState().openSession("cs-fx-1"));
+      expect(await screen.findByRole("button", { name: "恢复会话" })).toBeTruthy();
+    } finally {
+      store.stop();
+      client.dispose();
+    }
+  });
+
   it("keeps long owner names in the shrinkable label and full session tooltip", async () => {
     const client = createFixtureClient({ latencyMs: 0, script: false });
     const store = createHostStore(client);

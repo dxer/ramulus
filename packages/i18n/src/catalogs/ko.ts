@@ -4768,7 +4768,7 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "computer.dest.autostartDisabled":
     "자동 시작이 꺼져 있습니다. 호스트에서 Computer를 시작하거나 자동 시작을 다시 켜세요.",
   "computer.dest.devices": "기기",
-  "computer.dest.liveSessions": "활성 데스크톱",
+  "computer.dest.liveSessions": "데스크톱 세션",
   "computer.dest.myDevices": "내 컴퓨터",
   "computer.dest.thisDevice": "이 컴퓨터",
   "computer.dest.remoteDevice": "원격",
@@ -4796,7 +4796,7 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "computer.dest.displayCount": "디스플레이 {count}개",
   "computer.dest.displays": "디스플레이",
   "computer.dest.windows": "앱 창",
-  "computer.dest.noSessions": "활성 데스크톱 없음",
+  "computer.dest.noSessions": "데스크톱 세션 없음",
   "computer.dest.noSessionsHint": "기기 목록에서 컴퓨터를 선택하면 몰입형 세션을 시작할 수 있습니다.",
   "computer.dest.emptyDevicesTitle": "아직 준비된 컴퓨터가 없습니다",
   "computer.dest.emptyDevicesBody":

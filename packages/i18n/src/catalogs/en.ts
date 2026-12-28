@@ -4946,7 +4946,7 @@ export const en: Record<keyof typeof zhCN, string> = {
   "computer.dest.autostartDisabled":
     "Automatic startup is off. Start Computer on the Host or re-enable automatic startup.",
   "computer.dest.devices": "Devices",
-  "computer.dest.liveSessions": "Active desktops",
+  "computer.dest.liveSessions": "Desktop sessions",
   "computer.dest.myDevices": "My computers",
   "computer.dest.thisDevice": "This computer",
   "computer.dest.remoteDevice": "Remote",
@@ -4973,7 +4973,7 @@ export const en: Record<keyof typeof zhCN, string> = {
   "computer.dest.displayCount": "{count, plural, one {# display} other {# displays}}",
   "computer.dest.displays": "Displays",
   "computer.dest.windows": "Windows",
-  "computer.dest.noSessions": "No active desktops",
+  "computer.dest.noSessions": "No desktop sessions",
   "computer.dest.noSessionsHint": "Pick any computer from Devices to start an immersive session.",
   "computer.dest.emptyDevicesTitle": "No computers ready yet",
   "computer.dest.emptyDevicesBody": "Pair a remote Mac, Windows, or Linux Host to control its desktop from anywhere.",
