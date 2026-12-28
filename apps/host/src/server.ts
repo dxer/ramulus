@@ -120,6 +120,7 @@ import {
   NativeRead,
   NativeRequest,
   NativeRoutes,
+  NativeUtility,
   NotificationClearInput,
   NotificationReadAllInput,
   NotificationRoutes,
@@ -6022,6 +6023,8 @@ export function createApp(
     const cliOpts = host.cliInstallOptions();
     const report = await buildDoctorReport({
       runtimeManager: host.runtimeManager,
+      // Older clients strictly decode the original runtime IDs in both rows and checks.
+      legacyRuntimes: c.req.query("catalog") !== "2",
       dataDir: host.config.dataDir,
       vaultSecurityLevel: host.vault.securityLevel,
       profileCatalog: host.profileCatalog,
@@ -6250,13 +6253,22 @@ export function createApp(
   });
   app.get(SystemDoctorRoutes.nativeCli, async (c) => {
     c.header("cache-control", "no-store");
-    const env = host.runtimeManager.resolveEnv();
+    // Distinguish commands available only through the SDK fallback.
+    const env = host.runtimeManager.resolveEnv(undefined, { includeAndroidSdk: false });
     const ops = nativeOperations(host.runtimeManager);
+    // Older SDKs strictly decode the known ids, including active installs.
+    const extended = c.req.query("catalog") === "2";
+    const report = await inspectNativeCli(env, host.libraryCatalog.listSkills(), process.platform, extended);
+    const installation = ops.installation();
     return c.json({
-      ...(await inspectNativeCli(env, host.libraryCatalog.listSkills())),
+      ...report,
       instance: ops.instance,
-      plans: installPlans(env),
-      installation: ops.installation(),
+      plans: installPlans(env, process.platform, process.arch, extended),
+      ...(extended ? { batchInstall: true } : {}),
+      installation:
+        extended || (installation?.installing !== "batch" && !NativeUtility.safeParse(installation?.installing).success)
+          ? installation
+          : undefined,
     });
   });
   app.get(NativeRoutes.inventory, async (c) => {

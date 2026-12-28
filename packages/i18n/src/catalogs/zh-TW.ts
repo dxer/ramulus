@@ -1,4 +1,5 @@
 import { deviceMessages } from "./device-messages.ts";
+import { installMessages } from "./install-messages.ts";
 import { studioAudioMessages } from "./studio-audio-messages.ts";
 // Traditional Chinese (zh-TW) catalog. Same keys as zh-CN (typechecked); ICU message syntax.
 import { studioCaptionMessages } from "./studio-caption-messages.ts";
@@ -9,6 +10,7 @@ import type { zhCN } from "./zh-CN.ts";
 
 export const zhTW: Record<keyof typeof zhCN, string> = {
   ...deviceMessages,
+  ...installMessages,
   ...studioEditingMessages,
   ...studioOutputMessages,
   ...studioAudioMessages,
@@ -7487,6 +7489,8 @@ export const zhTW: Record<keyof typeof zhCN, string> = {
   "sys.runtime.uv.desc": "用於 Python MCP 伺服器與獨立指令碼的 Python 與 uvx 工具鏈",
   "sys.runtime.rg.name": "ripgrep (rg)",
   "sys.runtime.rg.desc": "高速工作區與程式碼全文搜尋引擎",
+  "sys.runtime.jq.name": "jq",
+  "sys.runtime.jq.desc": "篩選 JSON 資料並擷取欄位",
   "sys.runtime.git.name": "Git",
   "sys.runtime.git.desc": "版本控制、差異比對、Git Worktree 與 Skills 安裝",
   "sys.runtime.ffmpeg.name": "FFmpeg",

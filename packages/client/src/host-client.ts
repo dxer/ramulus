@@ -4680,7 +4680,7 @@ export function createHostClient(options: HostClientOptions): HostClient {
       const isSignal = opts !== undefined && "aborted" in opts;
       const signal = isSignal ? opts : opts?.signal;
       const fresh = !isSignal && Boolean(opts?.fresh);
-      const url = fresh ? `${SystemDoctorRoutes.doctor}?fresh=1` : SystemDoctorRoutes.doctor;
+      const url = `${SystemDoctorRoutes.doctor}?catalog=2${fresh ? "&fresh=1" : ""}`;
       return json(SystemDoctorReport, url, operator(signal));
     },
     installManagedRuntime: (input, signal) =>
@@ -4688,7 +4688,7 @@ export function createHostClient(options: HostClientOptions): HostClient {
         ...operator(signal, "POST", input),
         timeoutMs: 300_000,
       }),
-    getNativeCliTools: (signal) => json(NativeCliReport, SystemDoctorRoutes.nativeCli, operator(signal)),
+    getNativeCliTools: (signal) => json(NativeCliReport, `${SystemDoctorRoutes.nativeCli}?catalog=2`, operator(signal)),
     nativeDevices: {
       list: (signal) => json(NativeInventory, NativeRoutes.inventory, operator(signal)),
       screen: async (id, signal, previous) => {

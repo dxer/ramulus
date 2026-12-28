@@ -10,6 +10,8 @@ The native contracts distinguish connected Android transports, saved AVDs and iO
 
 `NativeCliId` lists the tool IDs supported in Skill frontmatter. `NativeCliReport` contains discovery results and declaring Skill names. Commands, arguments, paths and URLs cannot be registered by a Skill.
 
+The extended inventory uses `NativeToolId`. A report with `batchInstall: true` accepts an install action with `id: "batch"` and a nonempty list of distinct `NativePackage` IDs in `packages`. The receipt tracks each selection in `items`. Multiple items can be `running` concurrently. The extended doctor report includes rg and jq as managed runtimes. A runtime with `source: "bundled"` uses the executable shipped with the Host. A queued runtime install may use `ifNeeded` to skip a newly available system copy. For ACP entries, `installableChannels` lists channels with local prerequisites and `ifMissingAtVersion` binds an install to the reviewed version of a missing entry.
+
 The [AI account center](../../docs/en/product/ai-account-center.md) uses `effectiveAccountBinding` and `planAccountPool` for deterministic previews and assignment. Both functions consume caller-supplied data and have no side effects.
 
 The optional `UsageExecutorQuota.gateway` field carries an opaque key and the gateway origin. The key distinguishes endpoint and credential pairs. Only the default local Magpie endpoint can carry the `local_magpie` management hint. A client that lacks the hint keeps manual recovery. No field grants permission to launch an application or pin an upstream account.

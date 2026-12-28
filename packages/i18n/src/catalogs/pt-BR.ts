@@ -1,4 +1,5 @@
 import { deviceMessages } from "./device-messages.ts";
+import { installMessages } from "./install-messages.ts";
 import { studioAudioMessages } from "./studio-audio-messages.ts";
 // Portuguese (Brazil) (pt-BR) catalog. Same keys as zh-CN (typechecked); ICU message syntax.
 import { studioCaptionMessages } from "./studio-caption-messages.ts";
@@ -9,6 +10,7 @@ import type { zhCN } from "./zh-CN.ts";
 
 export const ptBR: Record<keyof typeof zhCN, string> = {
   ...deviceMessages,
+  ...installMessages,
   ...studioEditingMessages,
   ...studioOutputMessages,
   ...studioAudioMessages,
@@ -7949,6 +7951,8 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "sys.runtime.uv.desc": "Toolchain Python e uvx para servidores MCP em Python e scripts isolados",
   "sys.runtime.rg.name": "ripgrep (rg)",
   "sys.runtime.rg.desc": "Mecanismo rápido de busca de texto completo em código e espaços de trabalho",
+  "sys.runtime.jq.name": "jq",
+  "sys.runtime.jq.desc": "Filtrar dados JSON e extrair campos",
   "sys.runtime.git.name": "Git",
   "sys.runtime.git.desc": "Controle de versão, diffs, Git Worktrees e instalação de Skills",
   "sys.runtime.ffmpeg.name": "FFmpeg",

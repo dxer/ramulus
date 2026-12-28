@@ -1,4 +1,5 @@
 import { deviceMessages } from "./device-messages.ts";
+import { installMessages } from "./install-messages.ts";
 import { studioAudioMessages } from "./studio-audio-messages.ts";
 // Japanese (ja) catalog. Same keys as zh-CN (typechecked); ICU message syntax.
 import { studioCaptionMessages } from "./studio-caption-messages.ts";
@@ -9,6 +10,7 @@ import type { zhCN } from "./zh-CN.ts";
 
 export const ja: Record<keyof typeof zhCN, string> = {
   ...deviceMessages,
+  ...installMessages,
   ...studioEditingMessages,
   ...studioOutputMessages,
   ...studioAudioMessages,
@@ -7851,6 +7853,8 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "sys.runtime.uv.desc": "Python MCP サーバーや隔離スクリプト向けの Python & uvx ツールチェーン",
   "sys.runtime.rg.name": "ripgrep (rg)",
   "sys.runtime.rg.desc": "高速なワークスペース・コード全文検索エンジン",
+  "sys.runtime.jq.name": "jq",
+  "sys.runtime.jq.desc": "JSON データを絞り込み、フィールドを抽出",
   "sys.runtime.git.name": "Git",
   "sys.runtime.git.desc": "バージョン管理、差分比較、Git Worktree、Skills インストール",
   "sys.runtime.ffmpeg.name": "FFmpeg",
