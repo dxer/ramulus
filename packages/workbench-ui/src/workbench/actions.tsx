@@ -295,6 +295,8 @@ export function createWorkbenchActions(api: ShellApi): WorkbenchActions {
               [key]: {
                 ...composerOf(s, key),
                 workspaceId: target,
+                accountChoice: stash.accountChoice ?? null,
+                reviewedDefault: stash.reviewedDefault ?? null,
                 suite: stash.suite ?? null,
                 profile: stash.profile ?? null,
                 orchTouched: Boolean(stash.suite || stash.profile),
@@ -323,6 +325,8 @@ export function createWorkbenchActions(api: ShellApi): WorkbenchActions {
                     [key]: {
                       ...curComp,
                       mode: "agent",
+                      accountChoice: null,
+                      reviewedDefault: null,
                       suite: null,
                       profile: null,
                       orchTouched: false,

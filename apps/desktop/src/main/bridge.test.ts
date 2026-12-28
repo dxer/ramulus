@@ -523,6 +523,7 @@ describe("Desktop renderer bridge", () => {
       "loadHostBindings",
       "localHostOperation",
       "localHostStatus",
+      "magpieApp",
       "micaSupported",
       "notify",
       "onDeepLink",
@@ -575,6 +576,7 @@ describe("Desktop renderer bridge", () => {
       properties: ["openDirectory", "createDirectory", "multiSelections"],
     });
     await bridge.openExternal("https://example.com/help");
+    expect(await native.invoke("ramulus:magpie-app", "https://example.invalid/")).toBe(false);
     expect(native.effects.openExternal).toHaveBeenCalledExactlyOnceWith("https://example.com/help");
     if (process.platform === "darwin") {
       native.effects.openExternal.mockClear();
@@ -986,6 +988,7 @@ describe("Desktop renderer bridge", () => {
       await expect(bridge.saveHostBindings("{}")).rejects.toThrow("untrusted sender");
       await expect(bridge.pickFolder()).rejects.toThrow("untrusted sender");
       await expect(bridge.openExternal("https://example.com/help")).rejects.toThrow("untrusted sender");
+      await expect(bridge.magpieApp("open")).rejects.toThrow("untrusted sender");
       await expect(bridge.openSystemPrivacySettings("accessibility")).rejects.toThrow("untrusted sender");
       await expect(bridge.systemPermissions.inspect()).rejects.toThrow("untrusted sender");
       await expect(bridge.systemPermissions.request("microphone")).rejects.toThrow("untrusted sender");
