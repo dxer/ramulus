@@ -4,12 +4,7 @@ import { useId, useState } from "react";
 import { formatUserError } from "../errors.ts";
 import { useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
-import {
-  GitHubMark,
-  GoogleMark,
-  openCloudSignInDialog,
-  startCloudOAuthProvider,
-} from "../settings/host/cloud-signin-lazy.tsx";
+import { GitHubMark, GoogleMark } from "../settings/host/cloud-signin-lazy.tsx";
 import { useShell } from "../shell/context.ts";
 import { triggerHaptic } from "../shell/environment.ts";
 
@@ -31,7 +26,8 @@ export function WelcomeSignIn({ controlPlaneUrl, hint }: { controlPlaneUrl: stri
     setPending(provider);
     setError(null);
     try {
-      if (provider === "email") await openCloudSignInDialog(api, { emailOnly: true });
+      const { openCloudSignInDialog, startCloudOAuthProvider } = await import("../settings/host/CloudSignInDialog.tsx");
+      if (provider === "email") openCloudSignInDialog(api, { emailOnly: true });
       else await startCloudOAuthProvider(api, provider, { controlPlaneUrl });
     } catch (err) {
       setError(formatUserError(err, t));

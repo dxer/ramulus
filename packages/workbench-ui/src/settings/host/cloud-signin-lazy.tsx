@@ -38,15 +38,13 @@ export function GoogleMark({ size = 15 }: { size?: number }) {
 
 export interface OpenCloudSignInDialogOptions {
   initialEmailOpen?: boolean | undefined;
-  emailOnly?: boolean | undefined;
   cloudClient?: CloudClient | undefined;
   onSignedIn?: ((session: CloudSessionTokens) => void | Promise<void>) | undefined;
   onPaired?: (() => void) | undefined;
 }
 
-export async function openCloudSignInDialog(api: ShellApi, options: OpenCloudSignInDialogOptions = {}): Promise<void> {
-  const m = await import("./CloudSignInDialog.tsx");
-  m.openCloudSignInDialog(api, options);
+export function openCloudSignInDialog(api: ShellApi, options: OpenCloudSignInDialogOptions = {}): void {
+  void import("./CloudSignInDialog.tsx").then((m) => m.openCloudSignInDialog(api, options));
 }
 
 export async function startCloudOAuthProvider(
