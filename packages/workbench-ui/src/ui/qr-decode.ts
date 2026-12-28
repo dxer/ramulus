@@ -712,6 +712,38 @@ function invertBinarized(bin: Uint8Array): Uint8Array {
   return inverted;
 }
 
+// Dense payloads can contain finder-like runs with the same hit count as a
+// real corner. Break ties by the right isosceles triangle of the three finders.
+// Bound the search to 56 triangles even for a noisy camera frame.
+function chooseFinders(centers: FinderCenter[]): [FinderCenter, FinderCenter, FinderCenter] | null {
+  const candidates = centers.slice(0, 8);
+  const [first, second, third] = candidates;
+  if (!first || !second || !third) return null;
+  let best: [FinderCenter, FinderCenter, FinderCenter] = [first, second, third];
+  if (!candidates[3] || candidates[3].count < third.count) return best;
+  const squared = (a: FinderCenter, b: FinderCenter) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
+  let bestError = Infinity;
+  for (const [i, a] of candidates.entries()) {
+    for (const [j, b] of candidates.entries()) {
+      if (j <= i) continue;
+      for (const c of candidates.slice(j + 1)) {
+        if (c.count < third.count) break;
+        const ab = squared(a, b);
+        const ac = squared(a, c);
+        const bc = squared(b, c);
+        const diagonal = Math.max(ab, ac, bc);
+        const shortest = Math.min(ab, ac, bc);
+        const error = (Math.abs(ab + ac + bc - 2 * diagonal) + Math.abs(2 * shortest - diagonal)) / diagonal;
+        if (error < bestError) {
+          bestError = error;
+          best = [a, b, c];
+        }
+      }
+    }
+  }
+  return best;
+}
+
 function decodeQrFromBinarized(bin: Uint8Array, width: number, height: number): string | null {
   try {
     if (width < 21 || height < 21 || bin.length < width * height) return null;
@@ -780,9 +812,10 @@ function decodeQrFromBinarized(bin: Uint8Array, width: number, height: number): 
       }
     }
 
-    if (centers.length < 3) return null;
     centers.sort((a, b) => b.count - a.count);
-    const [p0, p1, p2] = centers as [FinderCenter, FinderCenter, FinderCenter];
+    const finders = chooseFinders(centers);
+    if (!finders) return null;
+    const [p0, p1, p2] = finders;
 
     const dist = (a: FinderCenter, b: FinderCenter) => Math.hypot(a.x - b.x, a.y - b.y);
     const d01 = dist(p0, p1);
@@ -985,7 +1018,10 @@ async function decodeImageSourceWithJsQr(
   }
 
   boostQrContrastInPlace(full.data);
-  return runJsQr(jsQR, full.data, full.width, full.height, "attemptBoth");
+  return (
+    runJsQr(jsQR, full.data, full.width, full.height, "attemptBoth") ??
+    decodeQrFromImageData(full.data, full.width, full.height)
+  );
 }
 
 let videoPassIndex = 0;
@@ -1036,15 +1072,18 @@ export async function decodeQrFromVideoFrame(video: HTMLVideoElement): Promise<s
   }
   try {
     const pass = videoPassIndex;
-    videoPassIndex = (videoPassIndex + 1) % 4;
+    videoPassIndex = (videoPassIndex + 1) % 5;
     const minimum = Math.min(video.videoWidth, video.videoHeight);
     let imageData: ImageData | null;
     let inversionAttempts: JsQrInversionAttempts = "dontInvert";
     let enhance = false;
-    if (pass === 0 || pass === 2) {
+    // jsQR 1.4 can miss valid Version 23 invites. Give the built-in decoder
+    // its own smaller frame so the two decoders never run on the same tick.
+    const useMatrixDecoder = pass === 4;
+    if (pass === 0 || pass === 2 || useMatrixDecoder) {
       const side = minimum * 0.75;
       imageData = await renderSourceToImageData(video, video.videoWidth, video.videoHeight, {
-        maxDim: 768,
+        maxDim: useMatrixDecoder ? 540 : 768,
         sx: (video.videoWidth - side) / 2,
         sy: (video.videoHeight - side) / 2,
         sw: side,
@@ -1065,7 +1104,7 @@ export async function decodeQrFromVideoFrame(video: HTMLVideoElement): Promise<s
       imageData = await renderSourceToImageData(video, video.videoWidth, video.videoHeight, { maxDim: 768 });
     }
     if (!imageData) return null;
-    const jsQR = await loadJsQr();
+    const jsQR = useMatrixDecoder ? null : await loadJsQr();
     if (jsQR) {
       if (enhance) boostQrContrastInPlace(imageData.data);
       return runJsQr(jsQR, imageData.data, imageData.width, imageData.height, inversionAttempts);

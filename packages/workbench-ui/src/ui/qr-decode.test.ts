@@ -23,7 +23,8 @@ vi.mock("jsqr", () => ({ default: jsQrMock }));
 
 afterEach(() => {
   vi.restoreAllMocks();
-  jsQrMock.mockClear();
+  vi.unstubAllGlobals();
+  jsQrMock.mockReset();
   jsQrMock.mockReturnValue(null);
   releaseQrScannerResources();
 });
@@ -160,6 +161,37 @@ describe("qr-decode fallback", () => {
       "attemptBoth",
       "dontInvert",
     ]);
+  });
+
+  it("recovers a Version 23 invite on a separate bounded frame and from a photo when jsQR misses", async () => {
+    const invite = `ramulus-invite:${"abcdefgh0123456789".repeat(55)}`;
+    const image = rasterize(invite, { scale: 4, quietZone: 13 });
+    expect(image.qr.version).toBe(23);
+    const { default: jsQR } = await vi.importActual<typeof import("jsqr")>("jsqr");
+    jsQrMock.mockImplementation((data, width, height, options) => jsQR(data, width, height, options));
+    vi.stubGlobal("BarcodeDetector", undefined);
+    const getImageData = vi.fn((_x: number, _y: number, width: number, height: number) =>
+      width === image.width && height === image.height
+        ? new ImageData(image.rgba.slice(), width, height)
+        : new ImageData(width, height),
+    );
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      drawImage: vi.fn(),
+      getImageData,
+    } as unknown as CanvasRenderingContext2D);
+    const video = { readyState: 3, videoWidth: 1280, videoHeight: 720 } as HTMLVideoElement;
+    const results = [];
+    for (let i = 0; i < 5; i++) results.push(await decodeQrFromVideoFrame(video));
+    expect(results).toContain(invite);
+    expect(getImageData).toHaveBeenCalledTimes(5);
+    expect(getImageData.mock.calls[4]?.slice(2)).toEqual([540, 540]);
+    expect(jsQrMock).toHaveBeenCalledTimes(4);
+
+    const bitmap = { width: image.width, height: image.height, close: vi.fn() };
+    vi.stubGlobal("createImageBitmap", vi.fn().mockResolvedValue(bitmap));
+    const result = await decodeQrFromFile(new Blob(["photo"], { type: "image/png" }));
+    expect(result).toEqual({ ok: true, value: invite, engine: "js" });
+    expect(bitmap.close).toHaveBeenCalledTimes(1);
   });
 
   it("shrinks the scratch canvas and resets the round-robin pass", async () => {
