@@ -280,12 +280,14 @@ export interface ComposerProps {
     text: string;
     err?: boolean;
     offlineQueueable?: boolean;
+    allowEditing?: boolean;
     action?: { label: string; run: () => void };
   } | null;
   newDraft?: boolean;
   startLabel?: string;
   contextUsage?: Agent["lastContextUsage"];
   isolatedProfileName?: string | null;
+  accountNotice?: ReactNode;
   accountProfile?: AgentProfile | undefined;
   onCompact?: (instructions?: string) => Promise<void> | void;
   nativeGoal?: Agent["nativeGoal"];
@@ -983,7 +985,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
       (!p.running || armedCommand.execution === "ui_control" || armedCommand.availableWhileRunning !== false),
   );
 
-  const hardBlocked = Boolean(p.blocked && !p.blocked.offlineQueueable);
+  const hardBlocked = Boolean(p.blocked && !p.blocked.offlineQueueable && !p.blocked.allowEditing);
   const touchMentionOver = !hardBlocked && touchDropLabel !== null;
   const dragOver = dragOverKind !== null || touchMentionOver;
   const hasUploading = materials.some(
@@ -2643,6 +2645,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
             canSend={gates.send.enabled}
           />
         ) : null}
+        {p.accountNotice}
         {/* biome-ignore lint/a11y/noStaticElementInteractions: dropzone, resting-capsule tap focus & Escape keyboard exit */}
         <div
           ref={box}
