@@ -6,6 +6,8 @@ The optional `HostClient.nativeDevices` API lists devices, retrieves binary fram
 
 `HostClient.getNativeCliTools` requests a typed `NativeCliReport` for the current operator. Callers can distinguish an unavailable method or older Host (404) from an access restriction (403).
 
+The SDK requests `GET /api/system/doctor?catalog=2` for runtime diagnostics including jq and `GET /api/system/cli/native?catalog=2` for external tools. Older Hosts can return their original inventories. Only offer batch installation when the response advertises `batchInstall`. Keep individual plans and official guides available on older Hosts. Use the original `nativeDevices.result` key after a lost response. An unknown outcome calls for a fresh inventory before retrying.
+
 The [AI account center](../../docs/en/product/ai-account-center.md) scopes cached observations by Host and authorization. After a lost response to a binding, pool or shared login change, the SDK checks the original command receipt and reads back the resource.
 
 [Trusted device management](../../docs/en/architecture/remote-device-access.md) — Use the selected Host’s `deviceGrant` and `deviceManagement` for paired device actions. Recover uncertain writes by receipt ID and index. The local owner uses `deviceAccess.reviewManagement` for enrollment decisions.

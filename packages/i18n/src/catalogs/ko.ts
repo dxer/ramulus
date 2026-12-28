@@ -1,4 +1,5 @@
 import { deviceMessages } from "./device-messages.ts";
+import { installMessages } from "./install-messages.ts";
 import { studioAudioMessages } from "./studio-audio-messages.ts";
 // Korean (ko) catalog. Same keys as zh-CN (typechecked); ICU message syntax.
 import { studioCaptionMessages } from "./studio-caption-messages.ts";
@@ -9,6 +10,7 @@ import type { zhCN } from "./zh-CN.ts";
 
 export const ko: Record<keyof typeof zhCN, string> = {
   ...deviceMessages,
+  ...installMessages,
   ...studioEditingMessages,
   ...studioOutputMessages,
   ...studioAudioMessages,
@@ -7724,6 +7726,8 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "sys.runtime.uv.desc": "Python MCP 서버 및 격리 스크립트용 Python 및 uvx 도구 체인",
   "sys.runtime.rg.name": "ripgrep (rg)",
   "sys.runtime.rg.desc": "고속 워크스페이스 및 코드 전문 검색 엔진",
+  "sys.runtime.jq.name": "jq",
+  "sys.runtime.jq.desc": "JSON 데이터 필터링 및 필드 추출",
   "sys.runtime.git.name": "Git",
   "sys.runtime.git.desc": "버전 관리, diff, Git Worktree 및 Skills 설치",
   "sys.runtime.ffmpeg.name": "FFmpeg",

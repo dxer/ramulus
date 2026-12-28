@@ -6,6 +6,8 @@
 
 管理会话通过 `HostClient.getNativeCliTools` 获取类型化的 `NativeCliReport`。调用方可区分方法缺失、旧版 Host（404）和权限不足（403）。
 
+SDK 通过 `GET /api/system/doctor?catalog=2` 获取含 jq 的运行时诊断，通过 `GET /api/system/cli/native?catalog=2` 获取外部工具列表。旧版 Host 可以返回原有清单。仅在响应声明 `batchInstall` 时提供批量安装。旧版 Host 仍可使用已有单项计划和官方指南。响应丢失时通过原有标识查询 `nativeDevices.result`，结果不明时先重新检测再决定是否重试。
+
 [AI 账号中心](../../docs/zh-CN/product/ai-account-center.md)按主机和授权隔离缓存观测。绑定、账号池或共享登录变更的响应丢失时，SDK 核对原始命令回执并回读资源。
 
 [受信设备管理](../../docs/zh-CN/architecture/remote-device-access.md) — 配对设备通过目标主机的 `deviceGrant` 和 `deviceManagement` 操作，结果不明时按回执编号与索引核对。本机机主通过 `deviceAccess.reviewManagement` 处理登记请求。

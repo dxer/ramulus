@@ -6,6 +6,8 @@
 
 `NativeCliId` 定义 Skill 元数据中可声明的工具标识，`NativeCliReport` 包含检测结果与声明工具的 Skill 名称。Skill 无法注册命令、参数、路径或网址。
 
+扩展目录使用 `NativeToolId`。当报告包含 `batchInstall: true` 时，可提交 `id: "batch"` 的安装操作，`packages` 为非空且不重复的 `NativePackage` 标识列表。回执通过 `items` 跟踪各项状态，可有多项同时处于 `running` 状态。扩展诊断报告将 rg 和 jq 列为托管运行时。`source: "bundled"` 表示当前使用的是 Host 随包提供的可执行文件。排队安装运行时可指定 `ifNeeded`，跳过等待期间已就绪的系统副本。ACP 条目的 `installableChannels` 列出本机已满足依赖的渠道，`ifMissingAtVersion` 将安装限定为尚未安装且版本与确认时一致的条目。
+
 [AI 账号中心](../../docs/zh-CN/product/ai-account-center.md)使用 `effectiveAccountBinding` 和 `planAccountPool` 预览及分配账号。两个函数仅读取调用方传入的数据，不写入状态。
 
 `UsageExecutorQuota.gateway` 为可选字段，包含用于区分端点和凭据组合的不透明标识，以及网关的源地址。只有默认本地 Magpie 端点可携带 `local_magpie` 管理提示。未收到提示的客户端保留手动恢复。任何字段都不授予启动应用或固定上游账号的权限。

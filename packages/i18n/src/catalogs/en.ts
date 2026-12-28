@@ -1,4 +1,5 @@
 import { deviceMessages } from "./device-messages.ts";
+import { installMessages } from "./install-messages.ts";
 import { studioAudioMessages } from "./studio-audio-messages.ts";
 // en catalog. Same keys as zh-CN (typechecked); ICU message syntax.
 import { studioCaptionMessages } from "./studio-caption-messages.ts";
@@ -8,6 +9,7 @@ import type { zhCN } from "./zh-CN.ts";
 
 export const en: Record<keyof typeof zhCN, string> = {
   ...deviceMessages,
+  ...installMessages,
   ...studioOutputMessages,
   ...studioAudioMessages,
   "window.new": "New Window",
@@ -128,7 +130,7 @@ export const en: Record<keyof typeof zhCN, string> = {
     "Use ramulus-native-cli to inspect the device in this screenshot. Verify the target {target} before acting.",
   "nativeCli.title": "Native CLI tools",
   "nativeCli.declare": "Choose the tools this Skill uses. The Agent will flag missing tools when needed.",
-  "nativeCli.sub": "Check and download GitHub, Android and Xcode tools",
+  "nativeCli.sub": "Check and install code review and mobile development tools",
   "nativeCli.lead": "Install and check tools on the selected Host. Verify sign-in and device access separately.",
   "nativeCli.status.found": "Found",
   "nativeCli.status.sdk": "SDK only",
@@ -7966,6 +7968,8 @@ export const en: Record<keyof typeof zhCN, string> = {
   "sys.runtime.uv.desc": "Python & uvx toolchain for Python MCP servers and isolated scripts",
   "sys.runtime.rg.name": "ripgrep (rg)",
   "sys.runtime.rg.desc": "Fast full-text workspace and code search engine",
+  "sys.runtime.jq.name": "jq",
+  "sys.runtime.jq.desc": "Filter JSON data and extract fields",
   "sys.runtime.git.name": "Git",
   "sys.runtime.git.desc": "Version control, diff, Git worktrees and Skills installation",
   "sys.runtime.ffmpeg.name": "FFmpeg",

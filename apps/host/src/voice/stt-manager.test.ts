@@ -225,6 +225,78 @@ describe("LocalVoiceManager remote-safe downloads & transcription", () => {
     await reopened.close();
   });
 
+  it("limits simultaneous downloads across speech and synthesis, deduplicates and releases slots on failure", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const fetchFn = vi.fn<typeof fetch>(async () => {
+      await gate;
+      return new Response(null, { status: 503 });
+    });
+    const manager = new LocalVoiceManager({
+      repo: createFakeRepo(),
+      modelsDir: makeModelsDir(),
+      fetchFn,
+      autoInstallRuntime: false,
+    });
+    try {
+      manager.startDownloadModel("sensevoice-small-int8", "official");
+      manager.startDownloadModel("sensevoice-small-int8", "official");
+      manager.startDownloadTtsModel(KOKORO_TTS_MODEL_ID, "official");
+      expect(manager.startDownloadModel("x-asr-160ms", "official").downloading).toBe(true);
+      expect(fetchFn).toHaveBeenCalledTimes(2);
+      release();
+      await vi.waitFor(() => expect(fetchFn).toHaveBeenCalledTimes(3));
+      await vi.waitFor(() =>
+        expect(manager.getStatus().models.find((m) => m.id === "x-asr-160ms")).toMatchObject({
+          installed: false,
+          downloading: false,
+          error: expect.stringContaining("503"),
+        }),
+      );
+    } finally {
+      release();
+      await manager.close();
+    }
+  });
+
+  it("restarts an invalid mirror range at the publisher and keeps a working model on a bad replacement", async () => {
+    const modelsDir = makeModelsDir();
+    const spec = LOCAL_STT_MODELS[0]!;
+    writeFileSync(join(modelsDir, `${spec.fileName}.part`), "partial");
+    const fetchFn = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response("wrong", { status: 206, headers: { "content-range": "bytes 0-4/5" } }))
+      .mockImplementation(async () => new Response("complete"));
+    let valid = true;
+    const manager = new LocalVoiceManager({
+      repo: createFakeRepo(),
+      modelsDir,
+      fetchFn,
+      autoInstallRuntime: false,
+      extractArchiveFn: async (archive, dir) => {
+        expect(readFileSync(archive, "utf8")).toBe("complete");
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, "model.int8.onnx"), valid ? "working" : "invalid");
+        if (valid) writeFileSync(join(dir, "tokens.txt"), "a");
+      },
+    });
+    try {
+      expect(await manager.downloadModel(spec.id, "cn_mirror")).toMatchObject({ installed: true });
+      expect(fetchFn.mock.calls.map(([url, opts]) => [url, opts?.headers])).toEqual([
+        [spec.cnMirrorUrl, { Range: "bytes=7-" }],
+        [spec.officialUrl, {}],
+      ]);
+      valid = false;
+      await expect(manager.downloadModel(spec.id, "cn_mirror")).rejects.toMatchObject({ code: "incomplete_model" });
+      expect(fetchFn).toHaveBeenCalledTimes(3);
+      expect(readFileSync(join(modelsDir, spec.dirName!, "model.int8.onnx"), "utf8")).toBe("working");
+    } finally {
+      await manager.close();
+    }
+  });
+
   it("starts STT model and Sherpa runtime downloads in the background immediately (Relay/tunnel-safe)", async () => {
     const modelsDir = makeModelsDir();
     let releaseDownload!: () => void;

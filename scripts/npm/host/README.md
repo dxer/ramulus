@@ -41,13 +41,14 @@ You can use the [general launcher](https://github.com/ramulus-ai/ramulus/blob/ma
 
 ## Bundled tools
 
-Portable Beta 3 includes Node, `uv`, `uvx` and `rg`. Builds starting with portable Beta 4 also include npm and npx. In these builds the Workbench terminal inherits the Host's tool path in an interactive, non-login shell. Your interactive shell configuration can still change that path. To check the tools from SSH, run the following commands in the extracted directory.
+Portable Beta 3 includes Node, `uv`, `uvx` and `rg`. Builds starting with portable Beta 4 also include npm and npx. Current standalone and portable builds also ship jq. In these builds the Workbench terminal inherits the Host's tool path in an interactive, non-login shell. Your interactive shell configuration can still change that path. To check the tools from SSH, run the following commands in the extracted directory.
 
 ```sh
 ./bin/npm --version
 ./bin/npx --version
 ./bin/uvx --version
 ./bin/rg --version
+./bin/jq --version
 ```
 
 These commands leave the system PATH unchanged. New npm and Python packages can require network access. Install your own Git and Agent CLIs outside the extracted directory so they survive upgrades.
