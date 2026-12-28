@@ -33,7 +33,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { formatUserError } from "../errors.ts";
 import { useLocalHostControl } from "../host/use-local-host.ts";
-import { runCommand, useConversation, useHostStore, useVisibleHostTree } from "../host.tsx";
+import { runCommand, useConversation, useEnsureDeferredSnapshot, useHostStore, useVisibleHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
 import { agentCopyItems } from "../model/entity-copy.ts";
@@ -177,7 +177,6 @@ const WHEEL_LOAD_EDGE_PX = 16;
 const AUTO_LOAD_COOLDOWN_MS = 380;
 const DETACH_MIN_TRAVEL_PX = 24;
 const PREFETCH_OLDER_ROOT_MARGIN = "1800px 0px 0px";
-const PREFETCH_PINNED_IDLE_MS = 600;
 const TOUCH_PULL_LOAD_THRESHOLD_PX = 36;
 
 function computeAutoLoadEdgePx(clientHeight: number, maxTop: number): number {
@@ -1655,9 +1654,13 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
   useEffect(() => {
     const root = scrollRef.current;
     const button = olderButtonRef.current;
+    // A hidden or still-restoring virtual list can put the history button in view at scrollTop=0.
+    // Wait until the reader leaves the live tail before spending bandwidth on the preceding page.
     if (
       !root ||
       !button ||
+      pinned ||
+      !windowForeground ||
       !conv?.hasMore ||
       conv.oldestTurnIndex == null ||
       conv.cached ||
@@ -1669,32 +1672,19 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
       typeof IntersectionObserver === "undefined"
     )
       return;
-    let observer: IntersectionObserver | null = null;
-    const startObserve = () => {
-      observer = new IntersectionObserver(
-        (rows) => {
-          if (!rows.some((row) => row.isIntersecting)) return;
-          api.host.prefetchOlderTurns?.(agentId);
-          observer?.disconnect();
-        },
-        { root, rootMargin: PREFETCH_OLDER_ROOT_MARGIN },
-      );
-      observer.observe(button);
-    };
-    // When already scrolling up (`!pinned`), start observing immediately; when pinned at tail,
-    // wait briefly after open so initial viewport bandwidth stays uncontested before warming page -1.
-    let idleTimer: ReturnType<typeof setTimeout> | null = null;
-    if (!pinned) {
-      startObserve();
-    } else {
-      idleTimer = setTimeout(() => {
-        idleTimer = null;
-        startObserve();
-      }, PREFETCH_PINNED_IDLE_MS);
-    }
+    let active = true;
+    const observer = new IntersectionObserver(
+      (rows) => {
+        if (!active || !rows.some((row) => row.isIntersecting)) return;
+        api.host.prefetchOlderTurns?.(agentId);
+        observer.disconnect();
+      },
+      { root, rootMargin: PREFETCH_OLDER_ROOT_MARGIN },
+    );
+    observer.observe(button);
     return () => {
-      if (idleTimer !== null) clearTimeout(idleTimer);
-      observer?.disconnect();
+      active = false;
+      observer.disconnect();
     };
   }, [
     agentId,
@@ -1708,6 +1698,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
     olderError,
     pinned,
     scrollRef,
+    windowForeground,
   ]);
 
   const openFind = useCallback(() => {
@@ -3595,6 +3586,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
   }, [agentId]);
   const hasActiveOrch = Boolean(agent?.suite || agent?.profile);
   const loadOrchCatalogs = Boolean(!hidden && agent?.nativeSubagent == null && (orchCatalogRequested || hasActiveOrch));
+  useEnsureDeferredSnapshot(loadOrchCatalogs, "library");
   const listSuites = hostStore.client.listSuites;
   const suitesCatalog = useHostResource<SuitePackage[]>(
     hostStore,

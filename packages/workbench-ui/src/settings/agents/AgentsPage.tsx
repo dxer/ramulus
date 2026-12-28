@@ -17,7 +17,7 @@ import type { MessageKey } from "@ramulus/i18n/runtime";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { formatUserError } from "../../errors.ts";
-import { useHostTree } from "../../host.tsx";
+import { useEnsureExecutorSetup, useHostTree } from "../../host.tsx";
 import { useLocale, useT } from "../../i18n.tsx";
 import { ExecLogo, Icon, syncCustomExecutorIcons } from "../../icons.tsx";
 import { copyClientText } from "../../platform-io.ts";
@@ -160,6 +160,7 @@ export function AgentsPage({
   const connection = activeSource ? activeSource.connection : defaultConnection;
   const connected = connection === "live";
   const local = !activeSource || activeSource.local;
+  useEnsureExecutorSetup(effectiveKey, connected);
   const hostKind = activeSource ? (activeSource.local ? "local" : "remote") : defaultHostKind;
   const targetClient = api.host.directory?.clientForHost?.(effectiveKey) ?? api.host.client;
   const webStepUp = useWebStepUpStatus(targetClient, api.platform.kind, connected && local);

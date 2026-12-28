@@ -127,7 +127,7 @@ function formatSectionCountTip(
 }
 
 export function LibraryBody() {
-  useEnsureDeferredSnapshot(true);
+  useEnsureDeferredSnapshot(true, "library", "accounts");
   const api = useShell();
   const t = useT();
   const { allCompanions } = useCompanionsDirectory();
@@ -2708,7 +2708,7 @@ function CompanionDirectoryPage() {
 }
 
 export function LibraryPage() {
-  useEnsureDeferredSnapshot(true);
+  useEnsureDeferredSnapshot(true, "library", "accounts");
   const api = useShell();
   const t = useT();
   const host = useHostStore();

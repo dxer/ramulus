@@ -70,6 +70,8 @@ import {
   decodeTerminalClientPacket,
   ExecutorBindingUpsertInput,
   ExecutorId,
+  type ExecutorInfo,
+  type ExecutorSetup,
   encodeTerminalDataPacket,
   encodeTerminalExitPacket,
   extendedSttModel,
@@ -168,6 +170,7 @@ import {
   SettingsTarget,
   SkillFileChange,
   type SlashCommandsStreamEvent,
+  SNAPSHOT_GROUPS,
   type SoftwareStreamEvent,
   StepUpVerifyInput,
   type StreamDelta,
@@ -451,6 +454,30 @@ function executorGeneration(info: object) {
   }
   return n;
 }
+// Compute both projections from the authorized executor, after grant/Agent filtering.
+function executorSetup(info: ExecutorInfo): ExecutorSetup {
+  const details = {
+    id: info.id,
+    methods: info.auth?.methods,
+    environment: info.environment,
+    provenance: info.readiness.provenance,
+  };
+  const revision = createHash("sha256").update(JSON.stringify(details)).digest("base64url").slice(0, 20);
+  return { ...details, revision };
+}
+
+function deferExecutorSetup(info: ExecutorInfo): ExecutorInfo {
+  if (!info.auth?.methods.length && !info.environment && !info.readiness.provenance) return info;
+  const { environment: _environment, ...rest } = info;
+  const { provenance: _provenance, ...readiness } = info.readiness;
+  return {
+    ...rest,
+    readiness,
+    ...(info.auth ? { auth: { ...info.auth, methods: [] } } : {}),
+    deferredSetup: executorSetup(info).revision,
+  };
+}
+
 const changesResponseCache = new WeakMap<object, { body: string; etag: string }>();
 
 function isAlwaysVisibleAllWorkspaceEventJson(rawJson: string): boolean {
@@ -2129,6 +2156,9 @@ export function createApp(
     c.header("cache-control", "no-store");
     const proof = host.identity.prove(nonce.data);
     const authorization = c.req.header("authorization");
+    // A direct client can overlap a cold conversation with the authenticated
+    // snapshot only when the Host also identifies the process serving the tail.
+    if (!relay && authorization === undefined) c.header("x-ramulus-instance-id", proof.instanceId);
     let payload: object = proof;
     if (authorization !== undefined) {
       const headerHost = c.req.header("x-ramulus-host");
@@ -3138,6 +3168,7 @@ export function createApp(
     const reportProjection = c.req.query("reports") === "all" ? "all" : "latest";
     const compact = c.req.query("compact") === "1" || c.req.query("compact") === "true";
     const deferHeavy = c.req.query("deferHeavy") === "1" || c.req.query("deferHeavy") === "true";
+    const deferSetup = compact && deferHeavy && c.req.query("deferSetup") === "1";
     const archivedLimitRaw = c.req.query("archivedLimit");
     const archivedLimitParsed = archivedLimitRaw === undefined ? 200 : Number.parseInt(archivedLimitRaw, 10);
     const archivedLimit = Number.isFinite(archivedLimitParsed) ? Math.max(0, Math.min(200, archivedLimitParsed)) : 200;
@@ -3148,7 +3179,7 @@ export function createApp(
         : companionPrincipal
           ? `companion:${companionPrincipal.companionId}:${companionPrincipal.turnId}:${companionPrincipal.role}:${isCompanionPrincipalReadOnly(companionPrincipal) ? "ro" : "rw"}`
           : "full";
-    const scopeKey = `${reportProjection}:${compact ? "compact" : "full"}:${deferHeavy ? "defer" : "all"}:${archivedLimit}:${principalKey}`;
+    const scopeKey = `${reportProjection}:${compact ? "compact" : "full"}:${deferHeavy ? "defer" : "all"}:${archivedLimit}:${deferSetup ? "lazy" : "inline"}:${principalKey}`;
     const contentVersion = snapshotContentVersion();
     const seq = repo.lastSeq();
     const now = Date.now();
@@ -3235,7 +3266,10 @@ export function createApp(
             if (payload.companionDefaults?.workerModel) keepModelIds.add(payload.companionDefaults.workerModel);
             payload = {
               ...payload,
-              executors: payload.executors.map((exec) => projectCompactExecutor(exec, keepModelIds)),
+              executors: payload.executors.map((exec) => {
+                const projected = projectCompactExecutor(exec, keepModelIds);
+                return deferSetup ? deferExecutorSetup(projected) : projected;
+              }),
               agents: payload.agents.map((agent) => projectCompactSnapshotAgent(agent)),
             };
           }
@@ -3314,7 +3348,13 @@ export function createApp(
         : companionPrincipal
           ? `companion:${companionPrincipal.companionId}:${companionPrincipal.turnId}:${companionPrincipal.role}:${isCompanionPrincipalReadOnly(companionPrincipal) ? "ro" : "rw"}`
           : "full";
-    const scopeKey = `${reportProjection}:${principalKey}`;
+    const selection = c.req.query("groups");
+    const requested = selection?.split(",");
+    const setup = selection === "setup";
+    const groups = SNAPSHOT_GROUPS.filter((group) => !requested || requested.includes(group));
+    if (!setup && (!groups.length || (requested && groups.length !== requested.length)))
+      return fail(c, 400, "invalid_input", "Invalid snapshot groups");
+    const scopeKey = `${reportProjection}:${setup ? "setup" : groups.join(",")}:${principalKey}`;
     const contentVersion = snapshotContentVersion();
     const now = Date.now();
     let cached = deferredCache.get(scopeKey);
@@ -3331,6 +3371,13 @@ export function createApp(
         const buildPromise = Promise.resolve().then(() => {
           const snapshot = host.snapshot(reportProjection, {
             onlyDeferred: grant || ap || companionPrincipal ? "scoped" : "operator",
+            groups: setup
+              ? "setup"
+              : groups.filter(
+                  (group) =>
+                    group !== "accounts" ||
+                    (!ap && !companionPrincipal && (!grant || grant.capabilities.includes("admin"))),
+                ),
           });
           const scoped = grant
             ? scopeSnapshot(host, grant, snapshot)
@@ -3355,17 +3402,26 @@ export function createApp(
             scoped !== snapshot && reportProjection === "latest"
               ? projectAgentReports(scoped.reports ?? [], scoped.assignments ?? [])
               : (scoped.reports ?? []);
-          const deferredPayload = {
-            library: scoped.library ?? [],
-            reports,
-            runs: scoped.runs ?? [],
-            vaultCredentials: scoped.vaultCredentials ?? [],
-            agentProfiles: scoped.agentProfiles ?? [],
-            executorBindings: scoped.executorBindings ?? [],
-            accountPools: scoped.accountPools ?? [],
-            specs: scoped.specs ?? [],
-            notifications: scoped.notifications ?? [],
-          };
+          const deferredPayload = setup
+            ? scoped.executors.map(executorSetup)
+            : {
+                ...(groups.includes("library") ? { library: scoped.library ?? [] } : {}),
+                ...(groups.includes("activity") ? { reports, runs: scoped.runs ?? [] } : {}),
+                ...(groups.includes("accounts")
+                  ? {
+                      vaultCredentials: scoped.vaultCredentials ?? [],
+                      agentProfiles: scoped.agentProfiles ?? [],
+                      executorBindings: scoped.executorBindings ?? [],
+                      accountPools: scoped.accountPools ?? [],
+                    }
+                  : {}),
+                ...(groups.includes("activity")
+                  ? {
+                      specs: scoped.specs ?? [],
+                      notifications: scoped.notifications ?? [],
+                    }
+                  : {}),
+              };
           const body = Buffer.from(JSON.stringify(deferredPayload), "utf8");
           const etag = `W/"${createHash("sha256").update(body).digest("base64url").slice(0, 20)}"`;
           const built: DeferredSlicesCacheEntry = {
@@ -6293,6 +6349,7 @@ export function createApp(
     const storedAgent = repo.agent(id);
     if (!storedAgent || !allowedWorkspace(c, host, storedAgent.workspaceId))
       return fail(c, 404, "not_found", "Agent not found");
+    if (!relay && grantOf(c)) c.header("x-ramulus-instance-id", host.identity.identity.instanceId);
     const scopedAgent = !!(agentPrincipalOf(c) || companionPrincipalOf(c));
     const agent = scopedAgent ? agentWithoutAccounts(storedAgent) : storedAgent;
     const aroundRaw = c.req.query("aroundTurn");

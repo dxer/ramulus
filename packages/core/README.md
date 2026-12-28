@@ -108,6 +108,8 @@ The optional `Agent.nativeTasks` snapshot and `tasks.updated` adapter event iden
 
 `goalState` allows observation independently of `goals`. A `SlashCommand` may supply verified `goalActions` and mark `goalRequiresTools` when activation depends on tools excluded in read-only mode.
 
+`SnapshotDeferredPart` groups reports, runs, specs and notifications under `activity`, account configuration under `accounts`, and Library entries under `library`. When `ExecutorInfo.deferredSetup` is present, an empty methods list is incomplete. Match it with `ExecutorSetup` by ID and revision before offering sign-in methods.
+
 `Readiness.catalogExpiresAt` records when the Host should revalidate a populated catalog on use. `executorCatalogNeedsRefresh` distinguishes native discovery from client hydration of `modelsOmitted` entries and skips sign-in, installation and unsupported states.
 
 Adapters can implement `probeBackground` for unattended inventory. A selection can supersede this check with `probe`. The optional `background` flag on `auth.readRateLimits` lets an adapter decline passive quota reads that might prompt for credentials.

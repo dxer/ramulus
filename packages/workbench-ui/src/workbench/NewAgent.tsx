@@ -29,7 +29,7 @@ import { openConnectionPopover } from "../host/ConnectionControls.tsx";
 import { useHostLabels } from "../host/display-names.ts";
 import { buildConnectionGuidance, useConnectionOverview } from "../host/use-connection-state.ts";
 import { useLocalHostControl } from "../host/use-local-host.ts";
-import { runCommand, useHostStore, useHostTree } from "../host.tsx";
+import { runCommand, useEnsureDeferredSnapshot, useHostStore, useHostTree } from "../host.tsx";
 import { useLocale, useT } from "../i18n.tsx";
 import { BrandEmblem, ExecLogo, Icon } from "../icons.tsx";
 import { useStableAgents } from "../model/agent-projection.ts";
@@ -342,6 +342,7 @@ export function NewAgentDraft({
     }));
   };
   const [dispatchScope, setDispatchScope] = useState<{ workspaceId: string; peerIds: string[] } | null>(null);
+  useEnsureDeferredSnapshot(!hidden && !!ws, "library", "accounts");
   const library = useHostTree((s) => s.library);
   const librarySettings = useHostTree((s) => s.librarySettings);
   const globalBuiltinSkills = useMemo(
