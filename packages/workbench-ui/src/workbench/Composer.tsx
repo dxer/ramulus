@@ -932,8 +932,8 @@ export const Composer = memo(function Composer(p: ComposerProps) {
     foldedCaretLock.onExpand();
   }, [foldedCaretLock]);
   const { box, compact, expanded } = useCompactComposer(
-    !hidden && !isTabletWeb && (!p.newDraft || openingConversation) && materials.length === 0,
-    { onExpand: handleCompactExpand },
+    !hidden && (!p.newDraft || openingConversation) && materials.length === 0,
+    { compactOnNarrow: !isTabletWeb, forceExpanded: editorExpanded, onExpand: handleCompactExpand },
   );
   const captureExpandMotion = useExpandedSurfaceMotion(box, editorExpanded);
   const toggleEditorExpanded = useCallback(() => {
