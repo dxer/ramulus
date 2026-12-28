@@ -21,16 +21,17 @@ function sharesHostedPools(run) {
   );
 }
 
-// A cancelled workflow may have been stopped by its author or superseded by a push.
-// Only consider failed runs with a completed, unassigned job and no executed steps.
+// On a partial rerun GitHub can copy a cancelled job with a null runner ID.
+// Its original completion time precedes the creation of the copy.
+function carried(job) {
+  return job.runner_id === null && job.run_attempt > 1 && Date.parse(job.completed_at) < Date.parse(job.created_at);
+}
+
 function unassigned(job) {
-  // On a partial rerun GitHub can copy a cancelled job with a null runner ID.
-  // Its original completion time precedes the creation of the copy.
-  const carried = job.run_attempt > 1 && Date.parse(job.completed_at) < Date.parse(job.created_at);
   return (
     job.status === "completed" &&
     job.conclusion === "cancelled" &&
-    (job.runner_id === 0 || (job.runner_id === null && carried)) &&
+    (job.runner_id === 0 || carried(job)) &&
     !job.runner_name &&
     Array.isArray(job.steps) &&
     job.steps.length === 0 &&
@@ -68,7 +69,9 @@ export function chooseMacosRunner(api, { repository, branch, runId, attempt, nig
   if (attempt > 1) {
     // Rerun the selector and its dependents to reconsider capacity for the same commit.
     const path = `runs/${runId}/attempts/${attempt - 1}`;
-    candidates = api(path).conclusion === "failure" ? [{ path, since: null }] : [];
+    const { conclusion } = api(path);
+    const partial = attempt > 2 && conclusion === "cancelled";
+    candidates = conclusion === "failure" || partial ? [{ path, since: null, partial }] : [];
   } else {
     const since = (run) => now - (branch && run.head_branch === branch ? 2 : 1) * hour;
     candidates = api("runs?status=failure&per_page=10")
@@ -84,8 +87,16 @@ export function chooseMacosRunner(api, { repository, branch, runId, attempt, nig
       .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at))
       .map((run) => ({ path: `runs/${run.id}`, since: since(run) }));
   }
-  for (const { path, since } of candidates) {
+  for (const { path, since, partial } of candidates) {
     const { jobs } = api(`${path}/jobs?per_page=100`);
+    if (partial) {
+      // A copied cancellation can mark the whole retry cancelled. Never use
+      // fresh cancellations from a stopped or superseded run as capacity signals.
+      const gateFailed = jobs.some(
+        (job) => ["CI gate", "Nightly gate"].includes(job.name) && job.conclusion === "failure",
+      );
+      if (!gateFailed || jobs.some((job) => job.conclusion === "cancelled" && !carried(job))) continue;
+    }
     const missed = jobs.filter((job) => unassigned(job) && (since === null || Date.parse(job.completed_at) >= since));
     if (!missed.length) continue;
     // Two acquisition failures can finish seconds apart. Their order says
