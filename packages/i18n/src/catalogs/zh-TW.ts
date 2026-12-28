@@ -7273,6 +7273,7 @@ export const zhTW: Record<keyof typeof zhCN, string> = {
   "host.pair.cameraResume": "繼續預覽",
   "host.pair.cameraScanTitle": "掃描 Host QR 碼",
   "host.pair.cameraScanHint": "將相機對準電腦上顯示的邀請 QR 碼。",
+  "host.pair.cameraSlowHint": "仍未識別？請靠近一些、減少反光，或從相簿選擇 QR 圖片。",
   "host.pair.browserLinkNotice":
     "這看起來像是瀏覽器配對連結（/pair#…），僅適用於同源 Web/H5。若要配對遠端 Host，請在該 Host 的「設定 › 裝置配對」中建立裝置邀請。",
   "host.pair.openInBrowser": "在瀏覽器中開啟連結",

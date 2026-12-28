@@ -7623,6 +7623,7 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "host.pair.cameraResume": "プレビューを再開",
   "host.pair.cameraScanTitle": "Host の QR コードをスキャン",
   "host.pair.cameraScanHint": "パソコンに表示された招待用 QR コードにカメラを向けてください。",
+  "host.pair.cameraSlowHint": "まだ読み取れませんか？近づけるか、反射を減らすか、QR 写真を選んでください。",
   "host.pair.browserLinkNotice":
     "これはブラウザー用ペアリングリンク（/pair#…）で、同一オリジンの Web/H5 専用です。リモート Host をペアリングするには、その Host の「設定 › デバイスペアリング」でデバイス招待を作成してください。",
   "host.pair.openInBrowser": "ブラウザーでリンクを開く",

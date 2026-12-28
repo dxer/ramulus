@@ -7753,6 +7753,7 @@ export const en: Record<keyof typeof zhCN, string> = {
   "host.pair.cameraResume": "Resume preview",
   "host.pair.cameraScanTitle": "Scan Host QR code",
   "host.pair.cameraScanHint": "Point the camera at the invitation QR code on your computer.",
+  "host.pair.cameraSlowHint": "Still looking? Move closer, reduce glare, or choose a QR photo.",
   "host.pair.browserLinkNotice":
     "This looks like a browser pairing link (/pair#…), which is for same-origin Web/H5 only. To pair a remote Host, create a Device Invitation in Settings › Device pairing on that Host.",
   "host.pair.openInBrowser": "Open link in browser",

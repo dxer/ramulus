@@ -7797,6 +7797,7 @@ export const de: Record<keyof typeof zhCN, string> = {
   "host.pair.cameraResume": "Vorschau fortsetzen",
   "host.pair.cameraScanTitle": "Host-QR-Code scannen",
   "host.pair.cameraScanHint": "Richte die Kamera auf den Einladungs-QR-Code auf deinem Computer.",
+  "host.pair.cameraSlowHint": "Beim Scannen? Gehe näher heran, reduziere Reflexionen oder wähle ein QR-Foto.",
   "host.pair.browserLinkNotice":
     "Das sieht nach einem Browser-Kopplungslink (/pair#…) aus, der nur für Same-Origin-Web/H5 gilt. Um einen entfernten Host zu koppeln, erstelle auf diesem Host unter Einstellungen › Gerätekopplung eine Geräteeinladung.",
   "host.pair.openInBrowser": "Link im Browser öffnen",

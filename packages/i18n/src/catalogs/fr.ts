@@ -7831,6 +7831,7 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "host.pair.cameraResume": "Reprendre l’aperçu",
   "host.pair.cameraScanTitle": "Scanner le code QR du Host",
   "host.pair.cameraScanHint": "Pointez la caméra vers le code QR d’invitation affiché sur votre ordinateur.",
+  "host.pair.cameraSlowHint": "Toujours rien ? Rapprochez-vous, réduisez les reflets ou choisissez une photo du QR.",
   "host.pair.browserLinkNotice":
     "Ceci semble être un lien d’appairage navigateur (/pair#…), réservé au Web/H5 de même origine. Pour appairer un Host distant, créez une invitation d’appareil dans Paramètres › Appairage d’appareils sur ce Host.",
   "host.pair.openInBrowser": "Ouvrir le lien dans le navigateur",
