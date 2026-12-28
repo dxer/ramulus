@@ -7203,6 +7203,9 @@ section[data-activity] {
 }
 
 /* new-agent empty state */
+.new-agent-scroll {
+  container-type: size;
+}
 /* One centered column for the identity, workspace, composer and suggestions. */
 .newwrap {
   --new-measure: 600px;
@@ -7709,8 +7712,8 @@ section[data-activity] {
 .target-picker .mi.opt.tpk-row {
   position: relative;
   align-items: center;
-  gap: 10px;
-  padding: 5.5px 9px 5.5px 7px;
+  gap: 8px;
+  padding: 4px 9px 4px 7px;
   border-radius: var(--radius-nav);
   min-height: 44px;
   text-align: left;
@@ -9458,10 +9461,10 @@ button.fv-wt-pill:active {
 }
 .agent-picker .mi.opt.ap-row {
   align-items: center;
-  gap: 10px;
-  padding: 7px 9px 7px 8px;
+  gap: 8px;
+  padding: 5px 9px 5px 8px;
   border-radius: var(--radius-nav);
-  min-height: 48px;
+  min-height: 44px;
   text-align: left;
   transition:
     background var(--motion-feedback) var(--ease-standard),
@@ -9826,16 +9829,16 @@ button.fv-wt-pill:active {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  gap: 4px;
+  gap: 2px;
   padding: 1px 0;
   scrollbar-width: thin;
 }
 .perm-picker .mi.opt.pp-row {
   align-items: center;
-  gap: 10px;
-  padding: 8px 10px 8px 8px;
+  gap: 8px;
+  padding: 6px 10px 6px 8px;
   border-radius: var(--radius-nav);
-  min-height: 52px;
+  min-height: 48px;
   text-align: left;
   transition:
     background var(--motion-feedback) var(--ease-standard),
@@ -10065,7 +10068,6 @@ button.fv-wt-pill:active {
   }
 }
 .pop.attach-pop {
-  width: min(260px, calc(var(--vp-w) - 24px));
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -10080,7 +10082,7 @@ button.fv-wt-pill:active {
   outline: none;
 }
 .att-view .mi.opt {
-  padding: 7px 10px;
+  padding-block: 5px;
   text-align: start;
 }
 .att-view .mi.opt .ot {
@@ -10553,7 +10555,7 @@ button.fv-wt-pill:active {
 }
 .model-view .mi.opt.mv-row {
   align-items: center;
-  padding: 7px 9px 7px 10px;
+  padding-block: 5px;
   border-radius: var(--radius-nav);
   text-align: left;
   transition: background var(--motion-feedback) var(--ease-standard);
