@@ -113,7 +113,7 @@ export function VoiceDictationBar({
         : t("chat.dictateTranscribing")
       : isListening
         ? voice.interimText ||
-          (voice.silenceWarning ? t("chat.dictateSilenceHint") : voice.isStreaming ? "" : t("chat.dictating"))
+          (!voice.isStreaming ? (voice.silenceWarning ? t("chat.dictateSilenceHint") : t("chat.dictating")) : "")
         : (voice.error?.message ?? "");
 
   const doneLabel = voice.mode === "os_dictation" ? t("chat.dictateStop") : t("chat.dictateDone");
@@ -137,7 +137,7 @@ export function VoiceDictationBar({
   // Mobile / compact active dictation: dedicated single-row acoustic capsule with Cancel on the far left,
   // live waveform + timer centered, and primary Done pill on the far right (zero accidental cross-taps).
   if (compact && !isError) {
-    const showCaption = isListening && Boolean(voice.interimText || voice.silenceWarning);
+    const showCaption = isListening && Boolean(voice.interimText || (!voice.isStreaming && voice.silenceWarning));
     return (
       <div
         className="composer-voice-status voice-dock is-compact is-mobile-stage"
@@ -237,7 +237,7 @@ export function VoiceDictationBar({
       <div
         className="voice-dock-lead"
         style={
-          isListening && voice.isStreaming && !voice.interimText && !voice.silenceWarning
+          isListening && voice.isStreaming && !voice.interimText
             ? { borderInlineEnd: "none", paddingInlineEnd: 0 }
             : undefined
         }
