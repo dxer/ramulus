@@ -1071,7 +1071,7 @@ export type ConditionalBody<T> = { etag: string; value: T; bytes: number };
 export const SNAPSHOT_CACHE_WAIT_MS = 60;
 export type RestoringTail = { agentId: string; cacheMiss: () => boolean };
 
-interface ConditionalRead<T> {
+export interface ConditionalRead<T> {
   initial?: ConditionalBody<T>;
   onCache?: (body: ConditionalBody<T>) => void;
 }
