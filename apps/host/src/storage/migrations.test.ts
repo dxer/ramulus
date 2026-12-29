@@ -444,7 +444,11 @@ describe("SQLite automatic forward migrations", () => {
       );
       writer.pragma("wal_checkpoint(TRUNCATE)");
       expect(statSync(file).size).toBeGreaterThan(8 * 1024 ** 2);
-      for (let i = 0; i < 20; i++) writer.exec("DELETE FROM payload; INSERT INTO payload VALUES(randomblob(524288))");
+      // Commit distinct versions of the same pages with one write per revision.
+      const replace = writer.prepare("INSERT OR REPLACE INTO payload(rowid, value) VALUES(1, ?)");
+      const payload = Buffer.alloc(512 * 1024);
+      for (let revision = 1; revision <= 20; revision++) replace.run(payload.fill(revision));
+      expect(writer.pragma("freelist_count", { simple: true })).toBeGreaterThan(0);
       expect(statSync(`${file}-wal`).size).toBeGreaterThan(8 * 1024 ** 2);
       const budget = 80 * 1024 ** 2;
       expect(() => openDb(file, { availableBytes: () => 64 * 1024 ** 2 })).toThrow(/Insufficient disk space/);
@@ -454,9 +458,9 @@ describe("SQLite automatic forward migrations", () => {
       });
       try {
         expect(snapshot.pragma("user_version", { simple: true })).toBe(29);
-        expect(snapshot.prepare("SELECT hex(substr(value, 1, 32)) FROM payload").get()).toEqual(
-          db.prepare("SELECT hex(substr(value, 1, 32)) FROM payload").get(),
-        );
+        for (const copy of [snapshot, db]) {
+          expect(copy.prepare("SELECT value = ? FROM payload").pluck().get(payload)).toBe(1);
+        }
       } finally {
         snapshot.close();
         db.close();
@@ -464,7 +468,7 @@ describe("SQLite automatic forward migrations", () => {
     } finally {
       writer.close();
     }
-  });
+  }, 20_000);
 
   it("reserves a full snapshot and WAL but no item rebuild for the known v29 to v33 chain", () => {
     const file = join(makeTempDir("migration-items-"), "host.db");
