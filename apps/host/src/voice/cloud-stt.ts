@@ -746,7 +746,7 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
             },
           },
         },
-        extension: { request: { mode: "transcribe" } },
+        ...(this.model === "seed-asr-realtime-2.5-261225" ? { extension: { request: { mode: "transcribe" } } } : {}),
       });
       return;
     }

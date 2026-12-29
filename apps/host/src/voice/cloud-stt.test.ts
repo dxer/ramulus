@@ -763,9 +763,12 @@ describe("Cloud STT protocol adapters (Mock WebSocket providers)", () => {
     expect(mockWs.closeEvents.length).toBeGreaterThan(0);
   });
 
-  it.each(["seed-asr-realtime-2.5-261225", "seed-asr-realtime-2.0"])(
-    "Volcengine %s sends the transcribe extension and does not resolve before session.closed",
-    async (model) => {
+  it.each([
+    { model: "seed-asr-realtime-2.5-261225", extension: { request: { mode: "transcribe" } } },
+    { model: "seed-asr-realtime-2.0", extension: undefined },
+  ])(
+    "Volcengine $model uses the model-specific session.create extension and does not resolve before session.closed",
+    async ({ model, extension }) => {
       const mockWs = await startMockVolcengineWsServer({
         transcript: "Volcengine session lifecycle",
         closeAckDelayMs: 300,
@@ -805,8 +808,10 @@ describe("Cloud STT protocol adapters (Mock WebSocket providers)", () => {
         session: {
           audio: { input: { transcription: { model } } },
         },
-        extension: { request: { mode: "transcribe" } },
       });
+      if (extension) expect(createFrame).toMatchObject({ extension });
+      else expect(createFrame).not.toHaveProperty("extension");
+      expect(JSON.stringify(createFrame)).not.toMatch(/prompt|hotwords|keywords|corpus/i);
     },
   );
 
