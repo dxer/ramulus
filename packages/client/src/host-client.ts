@@ -64,6 +64,8 @@ import {
   type CloudLocalSessionRequest,
   CloudMeshSyncResult,
   CloudProvidersDiscovery,
+  type CloudSttTestRequest,
+  CloudSttTestResult,
   type CloudUnbindRequest,
   type CommandInput,
   type CommandType,
@@ -360,9 +362,7 @@ import {
   UserPreferencesDocument,
   type UserPreferencesPatch,
   VaultStatus,
-  VOICE_CATALOG_ACCEPT,
-  VOICE_KOKORO_ACCEPT,
-  VOICE_VOCABULARY_ACCEPT,
+  VOICE_ACCEPT_HEADER,
   VoiceConfig,
   type VoiceConfigUpdate,
   type VoiceDownloadMirror,
@@ -1677,8 +1677,10 @@ export interface HostClient {
     input: Omit<DictationChunk, "pcm"> & { pcm: Uint8Array },
     signal: AbortSignal,
   ): Promise<string>;
+  discardVoicePreview?(session: string, signal?: AbortSignal): Promise<{ ok: boolean }>;
   prepareVoiceDictation?(signal?: AbortSignal): Promise<boolean>;
   updateVoiceConfig?(patch: VoiceConfigUpdate, signal?: AbortSignal): Promise<VoiceConfig>;
+  testCloudStt?(input?: CloudSttTestRequest, signal?: AbortSignal): Promise<CloudSttTestResult>;
   installVoiceRuntime?(
     mirror?: VoiceDownloadMirror,
     signal?: AbortSignal,
@@ -3255,7 +3257,7 @@ export function createHostClient(options: HostClientOptions): HostClient {
     ...operator(signal, method, body),
     headers: {
       // Stay within the 128-byte CORS safelist limit for older Hosts that do not allow Accept in preflights.
-      accept: `${VOICE_VOCABULARY_ACCEPT},${VOICE_KOKORO_ACCEPT},${VOICE_CATALOG_ACCEPT},application/*`,
+      accept: VOICE_ACCEPT_HEADER,
     },
   });
   let extendedVocabulary = false;
@@ -5069,6 +5071,12 @@ export function createHostClient(options: HostClientOptions): HostClient {
           timeoutMs: 30_000,
         })
       ).text,
+    discardVoicePreview: (session, signal) =>
+      json(OkResponse, VoiceRoutes.discardPreview, {
+        ...voiceOperator(signal, "POST", { session }),
+        retry: false,
+        timeoutMs: 10_000,
+      }),
     prepareVoiceDictation: async (signal) =>
       (await json(OkResponse, VoiceRoutes.prepare, operator(signal, "POST", {}))).ok,
     updateVoiceConfig: async (patch, signal) => {
@@ -5085,6 +5093,12 @@ export function createHostClient(options: HostClientOptions): HostClient {
       }
       return json(VoiceConfigResponse, VoiceRoutes.config, voiceOperator(signal, "PUT", patch));
     },
+    testCloudStt: (input, signal) =>
+      json(CloudSttTestResult, VoiceRoutes.testCloudStt, {
+        ...voiceOperator(signal, "POST", input ?? {}),
+        retry: false,
+        timeoutMs: 30_000,
+      }),
     installVoiceRuntime: (mirror, signal, opts) =>
       json(SherpaRuntimeStatus, VoiceRoutes.installRuntime, {
         ...operator(signal, "POST", {

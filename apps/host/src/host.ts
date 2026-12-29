@@ -793,8 +793,10 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
       ...options.runtimeManagerOptions,
     });
   const getRuntimeEnv = () => runtimeManager.resolveEnv(env);
+  const vault = new SecretVault(config.dataDir, hostId, repo, env);
   const voice = new LocalVoiceManager({
     repo,
+    vault,
     modelsDir: join(config.modelsDir, "stt"),
     getEnv: getRuntimeEnv,
     ...(options.voiceFetch ? { fetchFn: options.voiceFetch } : {}),
@@ -837,7 +839,6 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
   const toolOutputs = new ToolOutputStore(config.dataDir);
   const token = loadToken(config.dataDir);
   const auth = new Auth(token, db, identity.identity);
-  const vault = new SecretVault(config.dataDir, hostId, repo, env);
   const authResolver = new AuthResolver(repo, vault);
   const runtimeEnv = getRuntimeEnv();
   const distribution = config.distribution ?? resolveRamulusDistribution(runtimeEnv);
