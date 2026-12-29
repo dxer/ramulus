@@ -139,7 +139,6 @@ describe("cloud STT contracts", () => {
   });
   it("validates test request and result", () => {
     expect(CloudSttTestRequest.parse({ preset: "openai", apiKey: "draft" }).preset).toBe("openai");
-    expect(CloudSttTestRequest.parse({ preset: "volcengine", authMode: "iam_api_key" }).authMode).toBe("iam_api_key");
     expect(
       CloudSttTestResult.parse({
         ok: true,

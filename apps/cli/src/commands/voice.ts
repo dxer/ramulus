@@ -3,7 +3,6 @@
 import type { HostClient } from "@ramulus/client";
 import {
   CLOUD_STT_PRESETS,
-  CloudSttAuthMode,
   CloudSttPresetId,
   CloudSttTestRequest,
   DEFAULT_VOICE_TERMS,
@@ -196,14 +195,9 @@ export function registerVoiceCommands(registry: CommandRegistry): void {
       { name: "model", type: "string", description: `Realtime model ID (${CLOUD_STT_MODEL_CHOICES})` },
       { name: "api-key", type: "string", description: "Unsaved API key override (never logged)" },
       { name: "app-id", type: "string", description: "Optional App ID override" },
-      {
-        name: "auth-mode",
-        type: "string",
-        description: "Volcengine auth mode (auto, speech_api_key, iam_api_key)",
-      },
     ],
     summary: "Test Cloud STT connectivity using a 400 ms silent probe",
-    usage: `ramulus voice cloud test [--preset <${CLOUD_STT_PRESET_CHOICES}>] [--base-url <url>] [--model <id>] [--api-key <key>] [--auth-mode <auto|speech_api_key|iam_api_key>]`,
+    usage: `ramulus voice cloud test [--preset <${CLOUD_STT_PRESET_CHOICES}>] [--base-url <url>] [--model <id>] [--api-key <key>]`,
     operatorOnly: true,
     handler: async ({ parsed, env }) => {
       requireOperatorMode(env);
@@ -213,15 +207,12 @@ export function registerVoiceCommands(registry: CommandRegistry): void {
       const model = flagStr(parsed, "model");
       const apiKey = flagStr(parsed, "api-key");
       const appId = flagStr(parsed, "app-id");
-      const authModeRaw = flagStr(parsed, "auth-mode");
-      const authMode = authModeRaw ? checked(CloudSttAuthMode, authModeRaw) : undefined;
       const payload = checked(CloudSttTestRequest, {
         ...(preset ? { preset } : {}),
         ...(baseUrl ? { baseUrl } : {}),
         ...(model ? { model } : {}),
         ...(apiKey ? { apiKey } : {}),
         ...(appId ? { appId } : {}),
-        ...(authMode ? { authMode } : {}),
       });
       const target = await resolveSingleTarget(parsed, env);
       try {

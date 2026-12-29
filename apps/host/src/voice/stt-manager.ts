@@ -1673,7 +1673,6 @@ export class LocalVoiceManager {
       signal,
       fetchFn: this.#fetchFn,
       now: this.#now,
-      authMode: req.authMode,
     });
   }
 

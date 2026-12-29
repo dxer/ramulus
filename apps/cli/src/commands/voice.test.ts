@@ -159,36 +159,6 @@ describe("voice CLI vocabulary maintenance", () => {
       model: "gpt-live-transcribe",
       latencyMs: 88,
     });
-
-    const iamTest = await runCli(
-      [
-        "voice",
-        "cloud",
-        "test",
-        "--preset",
-        "volcengine",
-        "--model",
-        "seed-asr-realtime-2.0",
-        "--auth-mode",
-        "iam_api_key",
-        "--json",
-      ],
-      env,
-    );
-    expect(iamTest.exitCode).toBe(EXIT_OK);
-    expect(JSON.parse(iamTest.stdout).data).toMatchObject({
-      ok: true,
-      preset: "volcengine",
-      model: "seed-asr-realtime-2.0",
-    });
-    const iamRequest = host.requests.find(
-      (request) => request.path === "/api/voice/cloud/test" && JSON.stringify(request.body).includes("iam_api_key"),
-    );
-    expect(iamRequest?.body).toEqual({
-      preset: "volcengine",
-      model: "seed-asr-realtime-2.0",
-      authMode: "iam_api_key",
-    });
   });
 
   it("rejects voice vocabulary commands in Pinned Agent Mode", async () => {
