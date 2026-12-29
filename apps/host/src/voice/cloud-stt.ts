@@ -2,6 +2,7 @@
 // Alibaba Cloud DashScope Qwen-ASR, and Volcengine Doubao Realtime WebSocket.
 import { randomUUID } from "node:crypto";
 import {
+  type CloudSttAuthMode,
   type CloudSttPresetId,
   type CloudSttProtocol,
   type CloudSttTestResult,
@@ -39,9 +40,12 @@ export interface CloudSttTranscribeParams {
   ensurePcm16kMono?: (() => Promise<Buffer>) | undefined;
   timeoutMs?: number | undefined;
   now?: (() => number) | undefined;
+  /** Volcengine auth selection. `auto` preserves Speech API Key first and has one bounded Bearer retry. */
+  authMode?: CloudSttAuthMode | undefined;
   /** Test-only escape hatch for providers that reject a silent connection probe. */
   allowEmptyAudioProbeSuccess?: boolean | undefined;
   onEmptyAudioProbeSuccess?: (() => void) | undefined;
+  onDiagnostics?: ((diagnostics: { authScheme: "x-api-key" | "bearer"; sessionCreated: boolean }) => void) | undefined;
 }
 
 export interface CloudSttAdapterResult {
@@ -50,6 +54,7 @@ export interface CloudSttAdapterResult {
   durationMs: number;
   preset: CloudSttPresetId;
   model: string;
+  sessionCreated?: boolean;
 }
 
 export function cloudSttApiKeySecretName(preset: CloudSttPresetId): string {
@@ -354,6 +359,8 @@ export interface CloudSttRealtimeSessionOptions {
   signal?: AbortSignal | undefined;
   timeoutMs?: number | undefined;
   now?: (() => number) | undefined;
+  /** Volcengine auth selection. `auto` preserves Speech API Key first and has one bounded Bearer retry. */
+  authMode?: CloudSttAuthMode | undefined;
   allowEmptyAudioProbeSuccess?: boolean | undefined;
   onEmptyAudioProbeSuccess?: (() => void) | undefined;
 }
@@ -363,6 +370,8 @@ export interface CloudSttRealtimeSession {
   pushPcm16k(pcm: Buffer): void;
   commit(): Promise<CloudSttAdapterResult>;
   getLatestText(): string;
+  /** Safe diagnostics for connection tests. Never returns the credential. */
+  getDiagnostics?(): { authScheme: "x-api-key" | "bearer"; sessionCreated: boolean };
   close(): void;
 }
 
@@ -511,6 +520,7 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
   private readonly signal: AbortSignal | undefined;
   private readonly timeoutMs: number;
   private readonly now: () => number;
+  private readonly authMode: CloudSttAuthMode;
   private readonly allowEmptyAudioProbeSuccess: boolean;
   private readonly onEmptyAudioProbeSuccess: (() => void) | undefined;
   private readonly startedAt: number;
@@ -522,6 +532,9 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
   private openReject: ((error: VoiceError) => void) | null = null;
   private openSettled = false;
   private ready = false;
+  private sessionCreated = false;
+  private authScheme: "x-api-key" | "bearer";
+  private authFallbackAttempted = false;
   private commitSent = false;
   private closeFrameSent = false;
   private commitPromise: Promise<CloudSttAdapterResult> | null = null;
@@ -558,6 +571,8 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
     this.signal = options.signal;
     this.timeoutMs = Math.max(1, options.timeoutMs ?? DEFAULT_CLOUD_STT_TIMEOUT_MS);
     this.now = options.now ?? (() => Date.now());
+    this.authMode = options.authMode ?? "auto";
+    this.authScheme = this.authMode === "iam_api_key" ? "bearer" : "x-api-key";
     this.allowEmptyAudioProbeSuccess = options.allowEmptyAudioProbeSuccess ?? false;
     this.onEmptyAudioProbeSuccess = options.onEmptyAudioProbeSuccess;
     this.startedAt = this.now();
@@ -596,16 +611,7 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
       this.signal.addEventListener("abort", this.abortListener, { once: true });
     }
     try {
-      const url = providerSessionUrl(this.provider, this.baseUrl, this.model, this.dashScopeModel);
-      const headers: Record<string, string> =
-        this.provider === "volcengine_realtime"
-          ? { "X-Api-Key": this.apiKey }
-          : {
-              Authorization: `Bearer ${this.apiKey}`,
-              ...(this.provider === "dashscope_realtime" ? { "OpenAI-Beta": "realtime=v1" } : {}),
-            };
-      this.ws = new WebSocket(url, { headers });
-      this.attachSocketHandlers(this.ws);
+      this.connectSocket();
     } catch (error) {
       this.fail(this.networkError(error));
     }
@@ -651,6 +657,10 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
     return this.latestText;
   }
 
+  getDiagnostics(): { authScheme: "x-api-key" | "bearer"; sessionCreated: boolean } {
+    return { authScheme: this.authScheme, sessionCreated: this.sessionCreated };
+  }
+
   close(): void {
     if (this.closed) return;
     this.sendProviderClose();
@@ -676,9 +686,25 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
     }
   }
 
+  private connectSocket(): void {
+    const url = providerSessionUrl(this.provider, this.baseUrl, this.model, this.dashScopeModel);
+    const headers: Record<string, string> =
+      this.provider === "volcengine_realtime"
+        ? this.authScheme === "bearer"
+          ? { Authorization: `Bearer ${this.apiKey}` }
+          : { "X-Api-Key": this.apiKey }
+        : {
+            Authorization: `Bearer ${this.apiKey}`,
+            ...(this.provider === "dashscope_realtime" ? { "OpenAI-Beta": "realtime=v1" } : {}),
+          };
+    const socket = new WebSocket(url, { headers });
+    this.ws = socket;
+    this.attachSocketHandlers(socket);
+  }
+
   private attachSocketHandlers(socket: WebSocket): void {
     socket.on("open", () => {
-      if (this.closed) return;
+      if (this.ws !== socket || this.closed) return;
       try {
         this.onSocketOpen();
         if (!this.openSettled) {
@@ -691,8 +717,12 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
         this.fail(error instanceof VoiceError ? error : this.networkError(error));
       }
     });
-    socket.on("message", (raw: RawData) => this.onMessage(raw));
+    socket.on("message", (raw: RawData) => {
+      if (this.ws !== socket) return;
+      this.onMessage(raw);
+    });
     socket.on("unexpected-response", (_request, response) => {
+      if (this.ws !== socket) return;
       let body = "";
       response.on("data", (chunk: Buffer | string) => {
         body += chunk.toString();
@@ -712,12 +742,16 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
         const providerCode = parseProviderErrorBody(body).providerCode ?? headerCode;
         if (providerCode) Object.defineProperty(error, "providerCode", { configurable: true, value: providerCode });
         Object.defineProperty(error, "providerErrorSource", { configurable: true, value: "upgrade" });
+        if (this.retryWithBearer(error)) return;
         this.fail(error);
       });
     });
-    socket.on("error", (error) => this.fail(this.networkError(error)));
+    socket.on("error", (error) => {
+      if (this.ws !== socket) return;
+      this.fail(this.networkError(error));
+    });
     socket.on("close", (code, reason) => {
-      if (this.closed || this.completed) return;
+      if (this.ws !== socket || this.closed || this.completed) return;
       const safeReason = redactSecretsFromText(reason.toString("utf8").trim(), [this.apiKey, this.appId]);
       this.fail(
         new VoiceError(
@@ -729,6 +763,36 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
         ),
       );
     });
+  }
+
+  private retryWithBearer(error: VoiceError): boolean {
+    const source = (error as VoiceError & { providerErrorSource?: unknown }).providerErrorSource;
+    if (
+      this.provider !== "volcengine_realtime" ||
+      this.authMode !== "auto" ||
+      this.authScheme !== "x-api-key" ||
+      this.authFallbackAttempted ||
+      source !== "upgrade" ||
+      error.code !== "cloud_stt_auth"
+    ) {
+      return false;
+    }
+    this.authFallbackAttempted = true;
+    this.authScheme = "bearer";
+    const staleSocket = this.ws;
+    this.ws = null;
+    try {
+      staleSocket?.close();
+    } catch {
+      // Best effort cleanup before the single bounded auth retry.
+    }
+    try {
+      this.connectSocket();
+      return true;
+    } catch (retryError) {
+      this.fail(this.networkError(retryError));
+      return true;
+    }
   }
 
   private onSocketOpen(): void {
@@ -821,6 +885,7 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
 
   private onVolcengineMessage(type: string, message: SocketMessage): void {
     if (type === "session.created") {
+      this.sessionCreated = true;
       this.ready = true;
       this.flushPending();
       this.maybeCommit();
@@ -863,6 +928,7 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
 
   private onQwenMessage(type: string, message: SocketMessage): void {
     if (type === "session.created") {
+      this.sessionCreated = true;
       this.sendJson({
         event_id: randomUUID(),
         type: "session.update",
@@ -1230,14 +1296,20 @@ export async function transcribeWithCloudStt(params: CloudSttTranscribeParams): 
     signal: params.signal,
     timeoutMs: params.timeoutMs ?? DEFAULT_CLOUD_STT_TIMEOUT_MS,
     now: params.now,
+    authMode: params.authMode,
     allowEmptyAudioProbeSuccess: params.allowEmptyAudioProbeSuccess,
     onEmptyAudioProbeSuccess: params.onEmptyAudioProbeSuccess,
   });
   try {
     await session.open();
+    params.onDiagnostics?.(session.getDiagnostics?.() ?? { authScheme: "x-api-key", sessionCreated: false });
     session.pushPcm16k(pcm);
-    return await session.commit();
+    const result = await session.commit();
+    const diagnostics = session.getDiagnostics?.();
+    if (diagnostics) params.onDiagnostics?.(diagnostics);
+    return diagnostics ? { ...result, sessionCreated: diagnostics.sessionCreated } : result;
   } catch (error) {
+    params.onDiagnostics?.(session.getDiagnostics?.() ?? { authScheme: "x-api-key", sessionCreated: false });
     session.close();
     throw error;
   }
@@ -1253,6 +1325,7 @@ export async function testCloudSttConnection(params: {
   fetchFn?: typeof fetch | undefined;
   timeoutMs?: number | undefined;
   now?: (() => number) | undefined;
+  authMode?: CloudSttAuthMode | undefined;
 }): Promise<CloudSttTestResult> {
   const now = params.now ?? (() => Date.now());
   const startedAt = now();
@@ -1290,6 +1363,7 @@ export async function testCloudSttConnection(params: {
     };
   }
 
+  let diagnostics: { authScheme: "x-api-key" | "bearer"; sessionCreated: boolean } | undefined;
   try {
     let emptyAudioProbeRejected = false;
     const result = await transcribeWithCloudStt({
@@ -1305,6 +1379,10 @@ export async function testCloudSttConnection(params: {
       fetchFn: params.fetchFn,
       timeoutMs: params.timeoutMs ?? DEFAULT_CLOUD_TEST_TIMEOUT_MS,
       now,
+      authMode: params.authMode,
+      onDiagnostics: (value) => {
+        diagnostics = value;
+      },
       allowEmptyAudioProbeSuccess: true,
       onEmptyAudioProbeSuccess: () => {
         emptyAudioProbeRejected = true;
@@ -1318,6 +1396,7 @@ export async function testCloudSttConnection(params: {
       message: emptyAudioProbeRejected
         ? dashScopeEmptyAudioProbeMessage(result.durationMs)
         : `Connected (${result.durationMs} ms).`,
+      ...(result.sessionCreated !== undefined ? { sessionCreated: result.sessionCreated } : {}),
     };
   } catch (err) {
     const latencyMs = Math.max(0, now() - startedAt);
@@ -1338,6 +1417,7 @@ export async function testCloudSttConnection(params: {
         preset: params.preset,
         model,
         message: dashScopeEmptyAudioProbeMessage(latencyMs),
+        ...(diagnostics ? { sessionCreated: diagnostics.sessionCreated } : {}),
       };
     }
     if (err instanceof VoiceError) {
@@ -1349,6 +1429,7 @@ export async function testCloudSttConnection(params: {
         model,
         code: err.code,
         message: safeMsg,
+        ...(diagnostics ? { sessionCreated: diagnostics.sessionCreated } : {}),
       };
     }
     const safeMsg = redactSecretsFromText(err instanceof Error ? err.message : String(err), [apiKey, params.appId]);
@@ -1359,6 +1440,7 @@ export async function testCloudSttConnection(params: {
       model,
       code: "cloud_stt_failed",
       message: safeMsg,
+      ...(diagnostics ? { sessionCreated: diagnostics.sessionCreated } : {}),
     };
   }
 }

@@ -31,6 +31,7 @@ afterEach(async () => {
 
 async function startMockVolcengineWsServer(options?: {
   rejectUpgrade?: { status: number; code?: string; message?: string; body?: string };
+  requiredAuth?: "x-api-key" | "bearer";
   failSession?: { code: string; message: string };
   transcript?: string;
   closeEarlyCode?: number;
@@ -44,6 +45,22 @@ async function startMockVolcengineWsServer(options?: {
 
   server.on("upgrade", (req, socket, head) => {
     receivedHeaders.push(req.headers);
+    const hasApiKey = typeof req.headers["x-api-key"] === "string";
+    const hasBearer = typeof req.headers.authorization === "string" && req.headers.authorization.startsWith("Bearer ");
+    if (options?.requiredAuth && (options.requiredAuth === "bearer" ? !hasBearer : !hasApiKey)) {
+      const body = JSON.stringify({ error: { code: "invalid_api_key", message: "wrong auth scheme" } });
+      socket.write(
+        [
+          "HTTP/1.1 401 Unauthorized",
+          "Content-Type: application/json",
+          `Content-Length: ${Buffer.byteLength(body)}`,
+          "",
+          body,
+        ].join("\r\n"),
+      );
+      socket.destroy();
+      return;
+    }
     if (options?.rejectUpgrade) {
       const { status, code, message, body = "" } = options.rejectUpgrade;
       const lines = [
@@ -814,6 +831,50 @@ describe("Cloud STT protocol adapters (Mock WebSocket providers)", () => {
       expect(JSON.stringify(createFrame)).not.toMatch(/prompt|hotwords|keywords|corpus/i);
     },
   );
+
+  it("falls back once from Speech X-Api-Key to IAM Bearer after a 401 upgrade", async () => {
+    const mockWs = await startMockVolcengineWsServer({
+      requiredAuth: "bearer",
+      transcript: "IAM Bearer 实时转写",
+    });
+    const result = await transcribeWithCloudStt({
+      preset: "volcengine",
+      baseUrl: mockWs.wsUrl,
+      model: "seed-asr-realtime-2.5-261225",
+      apiKey: "iam-api-key-fixture-never-log",
+      bytes: createSilentProbeWav16k(400),
+      mime: "audio/wav",
+    });
+
+    expect(result.text).toBe("IAM Bearer 实时转写");
+    expect(result.sessionCreated).toBe(true);
+    expect(mockWs.receivedHeaders).toHaveLength(2);
+    expect(mockWs.receivedHeaders[0]?.["x-api-key"]).toBe("iam-api-key-fixture-never-log");
+    expect(mockWs.receivedHeaders[0]?.authorization).toBeUndefined();
+    expect(mockWs.receivedHeaders[1]?.authorization).toBe("Bearer iam-api-key-fixture-never-log");
+    expect(mockWs.receivedHeaders[1]?.["x-api-key"]).toBeUndefined();
+  });
+
+  it("uses explicit IAM Bearer auth without probing the Speech header", async () => {
+    const mockWs = await startMockVolcengineWsServer({
+      requiredAuth: "bearer",
+      transcript: "显式 IAM Bearer",
+    });
+    const result = await transcribeWithCloudStt({
+      preset: "volcengine",
+      baseUrl: mockWs.wsUrl,
+      model: "seed-asr-realtime-2.0",
+      apiKey: "iam-explicit-fixture-never-log",
+      authMode: "iam_api_key",
+      bytes: createSilentProbeWav16k(400),
+      mime: "audio/wav",
+    });
+
+    expect(result.text).toBe("显式 IAM Bearer");
+    expect(mockWs.receivedHeaders).toHaveLength(1);
+    expect(mockWs.receivedHeaders[0]?.authorization).toBe("Bearer iam-explicit-fixture-never-log");
+    expect(mockWs.receivedHeaders[0]?.["x-api-key"]).toBeUndefined();
+  });
 
   it("classifies realtime failures and redacts provider secrets", async () => {
     const secret = "sk-proj-realtime-secret-9999";

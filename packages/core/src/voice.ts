@@ -611,12 +611,21 @@ export const VoiceTranscribeResult = z.object({
 });
 export type VoiceTranscribeResult = z.infer<typeof VoiceTranscribeResult>;
 
+export const CloudSttAuthMode = z.enum(["auto", "speech_api_key", "iam_api_key"]);
+export type CloudSttAuthMode = z.infer<typeof CloudSttAuthMode>;
+
 export const CloudSttTestRequest = z.object({
   preset: CloudSttPresetId.optional(),
   baseUrl: z.string().trim().optional(),
   model: z.string().trim().optional(),
   apiKey: z.string().optional(),
   appId: z.string().optional(),
+  /**
+   * Volcengine supports both the Speech console X-Api-Key and IAM API Key
+   * Authorization Bearer schemes. `auto` keeps the legacy scheme first and
+   * retries once with Bearer only after an authentication upgrade rejection.
+   */
+  authMode: CloudSttAuthMode.optional(),
 });
 export type CloudSttTestRequest = z.infer<typeof CloudSttTestRequest>;
 export const CloudSttTestResult = z.object({
@@ -627,6 +636,8 @@ export const CloudSttTestResult = z.object({
   code: z.string().optional(),
   message: z.string(),
   detail: z.string().optional(),
+  /** Safe transport diagnostic. Never includes the API key itself. */
+  sessionCreated: z.boolean().optional(),
 });
 export type CloudSttTestResult = z.infer<typeof CloudSttTestResult>;
 
