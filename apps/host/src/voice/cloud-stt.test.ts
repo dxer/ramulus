@@ -764,7 +764,12 @@ describe("Cloud STT protocol adapters (Mock WebSocket providers)", () => {
   });
 
   it.each([
-    { model: "seed-asr-realtime-2.5-261225", extension: { request: { mode: "transcribe" } } },
+    {
+      model: "seed-asr-realtime-2.5-261225",
+      extension: {
+        request: { mode: "transcribe", enable_accelerate_text: true, accelerate_score: 20 },
+      },
+    },
     { model: "seed-asr-realtime-2.0", extension: undefined },
   ])(
     "Volcengine $model uses the model-specific session.create extension and does not resolve before session.closed",

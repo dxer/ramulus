@@ -62,6 +62,11 @@ export function startCloudLiveDictation(options: CloudLiveDictationOptions): Inc
       });
   };
 
+  // Start the provider handshake as soon as the microphone session begins.
+  // The Host treats an empty non-final Cloud chunk as a prewarm request, so the
+  // first real PCM delta does not pay the WebSocket setup latency.
+  enqueue(new Uint8Array(0), false);
+
   const drainFullChunks = () => {
     while (buffer.byteLength >= CLOUD_LIVE_CHUNK_BYTES) {
       enqueue(buffer.slice(0, CLOUD_LIVE_CHUNK_BYTES), false);

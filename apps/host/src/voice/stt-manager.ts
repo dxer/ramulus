@@ -1605,13 +1605,14 @@ export class LocalVoiceManager {
   async previewDictation(owner: string, chunk: DictationChunk, signal: AbortSignal) {
     const config = this.getConfig();
     const length = Buffer.byteLength(chunk.pcm, "base64");
-    if (length % 2 || (!length && !chunk.final)) throw new VoiceError(400, "invalid_pcm", "Expected mono 16 kHz PCM16");
+    if (length % 2) throw new VoiceError(400, "invalid_pcm", "Expected mono 16 kHz PCM16");
 
     const activeSpec = this.#activeStt(config);
     const cloudStatus = this.#buildCloudSttStatus(config);
     const useCloudRealtime =
       cloudStatus.ready && (config.sttProvider === "cloud_api" || (config.sttProvider === "auto" && !activeSpec));
     if (useCloudRealtime) return this.#previewCloudDictation(owner, chunk, signal, config);
+    if (!length && !chunk.final) throw new VoiceError(400, "invalid_pcm", "Expected mono 16 kHz PCM16");
 
     const worker = this.#workerOptions(this.#sherpa.resolveAsrBinary()?.path ?? null);
     const model = this.#findSpec("x-asr-160ms");

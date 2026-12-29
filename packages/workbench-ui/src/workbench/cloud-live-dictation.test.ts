@@ -19,7 +19,7 @@ function begin() {
 
 it("flushes 220ms PCM deltas from index zero and commits the remaining tail", async () => {
   const { previewVoiceDictation, show, session } = begin();
-  previewVoiceDictation.mockResolvedValueOnce("实时预览").mockResolvedValueOnce("最终文字");
+  previewVoiceDictation.mockResolvedValueOnce("").mockResolvedValueOnce("实时预览").mockResolvedValueOnce("最终文字");
 
   session.append(new Uint8Array(220 * 32).fill(1), 0);
   await vi.waitFor(() => expect(show).toHaveBeenCalledWith("实时预览"));
@@ -32,17 +32,18 @@ it("flushes 220ms PCM deltas from index zero and commits the remaining tail", as
     cloudModel: "seed-asr-realtime-2.5-261225",
   });
   expect(previewVoiceDictation.mock.calls.map(([chunk]) => [chunk.index, chunk.pcm.byteLength, chunk.final])).toEqual([
-    [0, 220 * 32, false],
-    [1, 40 * 32, true],
+    [0, 0, false],
+    [1, 220 * 32, false],
+    [2, 40 * 32, true],
   ]);
 });
 
 it("forwards a later upstream interim without waiting for finalization", async () => {
   const { previewVoiceDictation, show, session } = begin();
-  previewVoiceDictation.mockResolvedValueOnce("").mockResolvedValueOnce("首字草稿");
+  previewVoiceDictation.mockResolvedValueOnce("").mockResolvedValueOnce("").mockResolvedValueOnce("首字草稿");
 
   session.append(new Uint8Array(220 * 32).fill(1), 0);
-  await vi.waitFor(() => expect(previewVoiceDictation).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(previewVoiceDictation).toHaveBeenCalledTimes(2));
   expect(show).not.toHaveBeenCalled();
 
   session.append(new Uint8Array(220 * 32).fill(2), 0);
@@ -52,7 +53,7 @@ it("forwards a later upstream interim without waiting for finalization", async (
 
 it("returns null after a stream error so the caller can submit the retained WAV", async () => {
   const { previewVoiceDictation, session, show } = begin();
-  previewVoiceDictation.mockRejectedValueOnce(new Error("stream closed"));
+  previewVoiceDictation.mockResolvedValueOnce("").mockRejectedValueOnce(new Error("stream closed"));
   session.append(new Uint8Array(220 * 32).fill(1), 0.1);
 
   await expect(session.finish()).resolves.toBeNull();
@@ -62,14 +63,14 @@ it("returns null after a stream error so the caller can submit the retained WAV"
 it("does not publish a late preview after cancellation", async () => {
   const { previewVoiceDictation, discardVoicePreview, session, show } = begin();
   let release!: (text: string) => void;
-  previewVoiceDictation.mockReturnValueOnce(new Promise((resolve) => (release = resolve)));
+  previewVoiceDictation.mockResolvedValueOnce("").mockReturnValueOnce(new Promise((resolve) => (release = resolve)));
   session.append(new Uint8Array(220 * 32).fill(1), 0.1);
-  await vi.waitFor(() => expect(previewVoiceDictation).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(previewVoiceDictation).toHaveBeenCalledTimes(2));
 
   session.cancel();
-  expect(previewVoiceDictation.mock.calls[0]?.[1]?.aborted).toBe(true);
+  expect(previewVoiceDictation.mock.calls[1]?.[1]?.aborted).toBe(true);
   await vi.waitFor(() => expect(discardVoicePreview).toHaveBeenCalledOnce());
-  expect(discardVoicePreview).toHaveBeenCalledWith(previewVoiceDictation.mock.calls[0]?.[0].session);
+  expect(discardVoicePreview).toHaveBeenCalledWith(previewVoiceDictation.mock.calls[1]?.[0].session);
   release("late");
   await expect(session.finish()).resolves.toBeNull();
   expect(show).not.toHaveBeenCalled();

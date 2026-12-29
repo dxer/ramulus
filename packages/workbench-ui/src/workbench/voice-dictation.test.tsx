@@ -707,6 +707,7 @@ describe("Remote & Multi-Host Voice Dictation", () => {
     vi.spyOn(client, "getVoiceStatus").mockResolvedValue(makeCloudVoiceStatus());
     const previewSpy = vi
       .fn<NonNullable<HostClient["previewVoiceDictation"]>>()
+      .mockResolvedValueOnce("")
       .mockResolvedValueOnce("云端预览")
       .mockResolvedValueOnce("云端最终");
     client.previewVoiceDictation = previewSpy;

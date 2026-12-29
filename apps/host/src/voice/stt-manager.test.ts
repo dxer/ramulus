@@ -760,20 +760,31 @@ describe("CloudRealtimeSessionStore and Host Cloud preview", () => {
         cloudSttApiKey: "sk-proj-preview-handshake-1234",
       });
 
-      const first = manager.previewDictation(
-        "owner-handshake",
-        { session, index: 0, final: false, pcm: Buffer.alloc(32).toString("base64") },
-        signal,
-      );
+      const first = manager.previewDictation("owner-handshake", { session, index: 0, final: false, pcm: "" }, signal);
       const settledBeforeHandshake = await Promise.race([
         first.then(() => true),
         new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 100)),
       ]);
       expect(settledBeforeHandshake).toBe(true);
       await expect(first).resolves.toBe("");
+      await vi.waitFor(() => expect(mock.frames.some((frame) => frame.type === "session.update")).toBe(true));
+      await expect(
+        manager.previewDictation(
+          "owner-handshake",
+          { session, index: 1, final: false, pcm: Buffer.alloc(32).toString("base64") },
+          signal,
+        ),
+      ).resolves.toBe("");
       await vi.waitFor(() =>
         expect(mock.frames.some((frame) => frame.type === "input_audio_buffer.append")).toBe(true),
       );
+      await expect(
+        manager.previewDictation(
+          "owner-handshake",
+          { session, index: 2, final: false, pcm: Buffer.alloc(32).toString("base64") },
+          signal,
+        ),
+      ).resolves.toBe("ramulas ");
     } finally {
       await manager.close();
       vault.close();
