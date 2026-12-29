@@ -113,6 +113,7 @@ async function startMockRealtimeWsServer(options: {
   finalSentence?: { sentenceId: number; text: string };
   qwenMode?: "completed" | "silent" | "finished-text";
   finishedDelayMs?: number;
+  emptyAudio?: boolean;
   suppressStart?: boolean;
   rejectUpgrade?: { status: number; code?: string; message?: string; body?: string };
   fail?: { code: string; message: string };
@@ -154,7 +155,7 @@ async function startMockRealtimeWsServer(options: {
       ws.on("message", (raw, isBinary) => {
         if (isBinary) {
           receivedBinary.push(Buffer.from(raw as Buffer));
-          if (options.provider === "fun") {
+          if (options.provider === "fun" && !options.emptyAudio) {
             const sentence = options.interimSentence
               ? {
                   sentence_id: options.interimSentence.sentenceId,
@@ -223,6 +224,14 @@ async function startMockRealtimeWsServer(options: {
           if ((msg.header as Record<string, unknown> | undefined)?.action === "run-task") {
             if (!options.suppressStart) ws.send(JSON.stringify({ header: { name: "task-started" } }));
           } else if ((msg.header as Record<string, unknown> | undefined)?.action === "finish-task") {
+            if (options.emptyAudio) {
+              ws.send(
+                JSON.stringify({
+                  header: { name: "task-failed", code: "EmptyAudio", message: "The audio data is empty." },
+                }),
+              );
+              return;
+            }
             const sentence = options.finalSentence
               ? {
                   sentence_id: options.finalSentence.sentenceId,
@@ -526,6 +535,79 @@ describe("Cloud STT protocol adapters (Mock WebSocket providers)", () => {
       payload: { input: {} },
     });
     expect(JSON.stringify(mock.receivedFrames)).not.toMatch(/prompt|hotwords|keywords|corpus/i);
+  });
+
+  it("accepts run-task EmptyAudio as an authenticated connection probe only after task-started", async () => {
+    const secret = "sk-ws-fun-empty-audio-secret-5678";
+    const mock = await startMockRealtimeWsServer({ provider: "fun", emptyAudio: true });
+    const result = await testCloudSttConnection({
+      preset: "dashscope",
+      baseUrl: mock.wsUrl,
+      model: "fun-asr-realtime",
+      apiKey: secret,
+    });
+
+    expect(result.ok).toBe(true);
+    expect(result.message).toContain("Connected and authenticated");
+    expect(result.message).toContain("EmptyAudio");
+    expect(result.message).toContain("Composer microphone");
+    expect(result.message).toContain("real audio");
+    expect(result.message).not.toContain(secret);
+  });
+
+  it("keeps run-task EmptyAudio before task-started as a redacted failure", async () => {
+    const secret = "sk-ws-fun-empty-audio-before-auth-6789";
+    const mock = await startMockRealtimeWsServer({
+      provider: "fun",
+      fail: { code: "EmptyAudio", message: `probe rejected for ${secret}` },
+    });
+    const result = await testCloudSttConnection({
+      preset: "dashscope",
+      baseUrl: mock.wsUrl,
+      model: "fun-asr-realtime",
+      apiKey: secret,
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.code).toBe("cloud_stt_upstream_error");
+    expect(result.message).not.toContain(secret);
+  });
+
+  it("accepts an HTTP 502 EmptyAudio upgrade response for DashScope run-task probes", async () => {
+    const secret = "sk-ws-fun-http-empty-audio-secret-7890";
+    const mock = await startMockRealtimeWsServer({
+      provider: "fun",
+      rejectUpgrade: { status: 502, code: "EmptyAudio", message: `silent probe rejected for ${secret}` },
+    });
+    const result = await testCloudSttConnection({
+      preset: "dashscope",
+      baseUrl: mock.wsUrl,
+      model: "fun-asr-realtime-2026-02-28",
+      apiKey: secret,
+    });
+
+    expect(result.ok).toBe(true);
+    expect(result.message).toContain("Connected and authenticated");
+    expect(result.message).toContain("EmptyAudio");
+    expect(result.message).not.toContain(secret);
+  });
+
+  it("keeps an unrelated HTTP 502 upgrade response as a redacted failure", async () => {
+    const secret = "sk-ws-fun-http-upstream-secret-8901";
+    const mock = await startMockRealtimeWsServer({
+      provider: "fun",
+      rejectUpgrade: { status: 502, code: "UpstreamError", message: `upstream failed for ${secret}` },
+    });
+    const result = await testCloudSttConnection({
+      preset: "dashscope",
+      baseUrl: mock.wsUrl,
+      model: "fun-asr-realtime-2026-02-28",
+      apiKey: secret,
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.code).toBe("cloud_stt_upstream_error");
+    expect(result.message).not.toContain(secret);
   });
 
   it("downsamples canonical PCM16 to 8 kHz without mutating the input", () => {

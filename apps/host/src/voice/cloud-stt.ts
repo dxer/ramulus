@@ -39,6 +39,9 @@ export interface CloudSttTranscribeParams {
   ensurePcm16kMono?: (() => Promise<Buffer>) | undefined;
   timeoutMs?: number | undefined;
   now?: (() => number) | undefined;
+  /** Test-only escape hatch for providers that reject a silent connection probe. */
+  allowEmptyAudioProbeSuccess?: boolean | undefined;
+  onEmptyAudioProbeSuccess?: (() => void) | undefined;
 }
 
 export interface CloudSttAdapterResult {
@@ -351,6 +354,8 @@ export interface CloudSttRealtimeSessionOptions {
   signal?: AbortSignal | undefined;
   timeoutMs?: number | undefined;
   now?: (() => number) | undefined;
+  allowEmptyAudioProbeSuccess?: boolean | undefined;
+  onEmptyAudioProbeSuccess?: (() => void) | undefined;
 }
 
 export interface CloudSttRealtimeSession {
@@ -451,6 +456,27 @@ function messageError(message: SocketMessage): { code: string; message: string }
   };
 }
 
+function isDashScopeEmptyAudioError(message: SocketMessage): boolean {
+  const parsed = messageError(message);
+  const normalize = (value: string) => value.toLowerCase().replace(/[\s_-]+/g, "");
+  const code = normalize(parsed.code);
+  const text = normalize(parsed.message);
+  return code === "emptyaudio" || text.includes("emptyaudio") || text.includes("audiodataisempty");
+}
+
+function isClassifiedEmptyAudioError(error: unknown): boolean {
+  if (!(error instanceof VoiceError)) return false;
+  const providerCode = (error as VoiceError & { providerCode?: unknown }).providerCode;
+  const normalize = (value: string) => value.toLowerCase().replace(/[\s_-]+/g, "");
+  const code = typeof providerCode === "string" ? normalize(providerCode) : "";
+  const text = normalize(error.message);
+  return code === "emptyaudio" || text.includes("emptyaudio") || text.includes("audiodataisempty");
+}
+
+function dashScopeEmptyAudioProbeMessage(latencyMs: number): string {
+  return `Connected and authenticated (${latencyMs} ms), but DashScope rejected the silent probe (EmptyAudio). Use the Composer microphone with real audio to verify transcription.`;
+}
+
 function classifyRealtimeError(
   message: SocketMessage,
   secrets: readonly (string | null | undefined)[],
@@ -485,6 +511,8 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
   private readonly signal: AbortSignal | undefined;
   private readonly timeoutMs: number;
   private readonly now: () => number;
+  private readonly allowEmptyAudioProbeSuccess: boolean;
+  private readonly onEmptyAudioProbeSuccess: (() => void) | undefined;
   private readonly startedAt: number;
   private readonly taskId = randomUUID();
   private readonly pendingPcm: Buffer[] = [];
@@ -529,6 +557,8 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
     this.signal = options.signal;
     this.timeoutMs = Math.max(1, options.timeoutMs ?? DEFAULT_CLOUD_STT_TIMEOUT_MS);
     this.now = options.now ?? (() => Date.now());
+    this.allowEmptyAudioProbeSuccess = options.allowEmptyAudioProbeSuccess ?? false;
+    this.onEmptyAudioProbeSuccess = options.onEmptyAudioProbeSuccess;
     this.startedAt = this.now();
   }
 
@@ -668,9 +698,17 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
           typeof response.headers["x-api-status-code"] === "string" ? response.headers["x-api-status-code"] : null;
         const headerMessage =
           typeof response.headers["x-api-message"] === "string" ? response.headers["x-api-message"] : null;
-        this.fail(
-          classifyProviderError(response.statusCode ?? 502, body, [this.apiKey, this.appId], headerCode, headerMessage),
+        const error = classifyProviderError(
+          response.statusCode ?? 502,
+          body,
+          [this.apiKey, this.appId],
+          headerCode,
+          headerMessage,
         );
+        const providerCode = parseProviderErrorBody(body).providerCode ?? headerCode;
+        if (providerCode) Object.defineProperty(error, "providerCode", { configurable: true, value: providerCode });
+        Object.defineProperty(error, "providerErrorSource", { configurable: true, value: "upgrade" });
+        this.fail(error);
       });
     });
     socket.on("error", (error) => this.fail(this.networkError(error)));
@@ -918,6 +956,11 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
       return;
     }
     if (type === "error" || type === "task-failed" || type.endsWith(".failed")) {
+      if (this.allowEmptyAudioProbeSuccess && this.ready && isDashScopeEmptyAudioError(message)) {
+        this.onEmptyAudioProbeSuccess?.();
+        this.finish(this.latestText);
+        return;
+      }
       this.fail(classifyRealtimeError(message, [this.apiKey, this.appId]));
     }
   }
@@ -1171,6 +1214,8 @@ export async function transcribeWithCloudStt(params: CloudSttTranscribeParams): 
     signal: params.signal,
     timeoutMs: params.timeoutMs ?? DEFAULT_CLOUD_STT_TIMEOUT_MS,
     now: params.now,
+    allowEmptyAudioProbeSuccess: params.allowEmptyAudioProbeSuccess,
+    onEmptyAudioProbeSuccess: params.onEmptyAudioProbeSuccess,
   });
   try {
     await session.open();
@@ -1230,6 +1275,7 @@ export async function testCloudSttConnection(params: {
   }
 
   try {
+    let emptyAudioProbeRejected = false;
     const result = await transcribeWithCloudStt({
       preset: params.preset,
       baseUrl,
@@ -1243,16 +1289,41 @@ export async function testCloudSttConnection(params: {
       fetchFn: params.fetchFn,
       timeoutMs: params.timeoutMs ?? DEFAULT_CLOUD_TEST_TIMEOUT_MS,
       now,
+      allowEmptyAudioProbeSuccess: true,
+      onEmptyAudioProbeSuccess: () => {
+        emptyAudioProbeRejected = true;
+      },
     });
     return {
       ok: true,
       latencyMs: result.durationMs,
       preset: params.preset,
       model,
-      message: `Connected (${result.durationMs} ms).`,
+      message: emptyAudioProbeRejected
+        ? dashScopeEmptyAudioProbeMessage(result.durationMs)
+        : `Connected (${result.durationMs} ms).`,
     };
   } catch (err) {
     const latencyMs = Math.max(0, now() - startedAt);
+    const dashScopeModel = getDashScopeRealtimeModel(model);
+    const providerErrorSource =
+      err instanceof VoiceError
+        ? (err as VoiceError & { providerErrorSource?: unknown }).providerErrorSource
+        : undefined;
+    if (
+      params.preset === "dashscope" &&
+      dashScopeModel?.protocol === "run_task_binary" &&
+      providerErrorSource === "upgrade" &&
+      isClassifiedEmptyAudioError(err)
+    ) {
+      return {
+        ok: true,
+        latencyMs,
+        preset: params.preset,
+        model,
+        message: dashScopeEmptyAudioProbeMessage(latencyMs),
+      };
+    }
     if (err instanceof VoiceError) {
       const safeMsg = redactSecretsFromText(err.message, [apiKey, params.appId]);
       return {

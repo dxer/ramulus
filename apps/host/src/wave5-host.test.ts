@@ -48,7 +48,7 @@ interface Harness {
 const harnesses: Harness[] = [];
 const cleanupCallbacks: Array<() => Promise<void> | void> = [];
 
-async function startMockCloudSttServer() {
+async function startMockCloudSttServer(options: { runTaskEmptyAudio?: boolean } = {}) {
   const server = createServer();
   const wss = new WebSocketServer({ noServer: true });
   const sockets = new Set<import("ws").WebSocket>();
@@ -56,8 +56,25 @@ async function startMockCloudSttServer() {
     wss.handleUpgrade(request, socket, head, (ws) => {
       sockets.add(ws);
       ws.on("close", () => sockets.delete(ws));
-      ws.on("message", (raw) => {
+      ws.on("message", (raw, isBinary) => {
+        if (isBinary) return;
         const message = JSON.parse(raw.toString("utf8")) as Record<string, unknown>;
+        const action =
+          message.header && typeof message.header === "object"
+            ? (message.header as Record<string, unknown>).action
+            : undefined;
+        if (options.runTaskEmptyAudio && action === "run-task") {
+          ws.send(JSON.stringify({ header: { name: "task-started" } }));
+          return;
+        }
+        if (options.runTaskEmptyAudio && action === "finish-task") {
+          ws.send(
+            JSON.stringify({
+              header: { name: "task-failed", code: "EmptyAudio", message: "The audio data is empty." },
+            }),
+          );
+          return;
+        }
         if (message.type !== "input_audio_buffer.commit") return;
         ws.send(
           JSON.stringify({
@@ -768,6 +785,41 @@ describe("Wave 5 Host Backend", () => {
     expect(transcribeV4.engine).toBe("sherpa_onnx");
     expect(transcribeV4.modelId).toBeNull();
     expect(transcribeV4.text).toBe("cloud transcript ok");
+  });
+
+  it("reports an authenticated DashScope run-task EmptyAudio probe as a redacted connection success over HTTP", async () => {
+    const cloud = await startMockCloudSttServer({ runTaskEmptyAudio: true });
+    const h = await startHarness();
+    const key = "sk-ws-http-empty-audio-secret-4455";
+    const headers = { ...h.operator, accept: VOICE_ACCEPT_HEADER, "content-type": "application/json" };
+
+    const putRes = await fetch(h.origin + VoiceRoutes.config, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({
+        sttProvider: "cloud_api",
+        cloudStt: {
+          preset: "dashscope",
+          presets: { dashscope: { baseUrl: cloud.baseUrl, model: "fun-asr-realtime" } },
+        },
+        cloudSttApiKey: key,
+      }),
+    });
+    expect(putRes.status).toBe(200);
+
+    const response = await fetch(h.origin + VoiceRoutes.testCloudStt, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({}),
+    });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    const result = (await response.json()) as { ok: boolean; message: string };
+    expect(result.ok).toBe(true);
+    expect(result.message).toContain("Connected and authenticated");
+    expect(result.message).toContain("EmptyAudio");
+    expect(result.message).toContain("Composer microphone");
+    expect(result.message).not.toContain(key);
   });
 
   describe("4. Usage Analytics & Monthly Budget Alerts", () => {
