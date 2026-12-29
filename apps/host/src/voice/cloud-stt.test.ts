@@ -111,6 +111,8 @@ async function startMockRealtimeWsServer(options: {
   interim?: { text: string; stash: string };
   interimSentence?: { sentenceId: number; text: string };
   finalSentence?: { sentenceId: number; text: string };
+  qwenMode?: "completed" | "silent" | "finished-text";
+  finishedDelayMs?: number;
   suppressStart?: boolean;
   rejectUpgrade?: { status: number; code?: string; message?: string; body?: string };
   fail?: { code: string; message: string };
@@ -119,6 +121,7 @@ async function startMockRealtimeWsServer(options: {
   const receivedBinary: Buffer[] = [];
   const receivedHeaders: Array<IncomingMessage["headers"]> = [];
   const receivedUrls: string[] = [];
+  const closeEvents: Array<{ code: number; reason: string }> = [];
   const server = createServer();
   const wss = new WebSocketServer({ noServer: true });
 
@@ -142,6 +145,9 @@ async function startMockRealtimeWsServer(options: {
       return;
     }
     wss.handleUpgrade(req, socket, head, (ws) => {
+      ws.on("close", (code, reason) => {
+        closeEvents.push({ code, reason: reason.toString("utf8") });
+      });
       if (options.provider === "qwen") {
         setTimeout(() => ws.send(JSON.stringify({ type: "session.created", session: { id: "qwen-session" } })), 0);
       }
@@ -186,19 +192,30 @@ async function startMockRealtimeWsServer(options: {
               }),
             );
           } else if (msg.type === "input_audio_buffer.commit") {
-            ws.send(JSON.stringify({ type: "conversation.item.input_audio_transcription.delta", delta: "Qwen " }));
-            ws.send(
-              JSON.stringify({
-                type: "conversation.item.input_audio_transcription.text",
-                text: options.transcript ?? "Qwen transcript",
-              }),
-            );
-            ws.send(
-              JSON.stringify({
-                type: "conversation.item.input_audio_transcription.completed",
-                transcript: options.transcript ?? "Qwen transcript",
-              }),
-            );
+            if ((options.qwenMode ?? "completed") === "completed") {
+              ws.send(JSON.stringify({ type: "conversation.item.input_audio_transcription.delta", delta: "Qwen " }));
+              ws.send(
+                JSON.stringify({
+                  type: "conversation.item.input_audio_transcription.text",
+                  text: options.transcript ?? "Qwen transcript",
+                }),
+              );
+              ws.send(
+                JSON.stringify({
+                  type: "conversation.item.input_audio_transcription.completed",
+                  transcript: options.transcript ?? "Qwen transcript",
+                }),
+              );
+            }
+          } else if (msg.type === "session.finish") {
+            const sendFinished = () => {
+              const finishedText =
+                options.qwenMode === "finished-text" ? { text: options.transcript ?? "Qwen finished text" } : {};
+              ws.send(JSON.stringify({ type: "session.finished", ...finishedText }));
+            };
+            if (options.finishedDelayMs && options.finishedDelayMs > 0)
+              setTimeout(sendFinished, options.finishedDelayMs);
+            else sendFinished();
           }
           return;
         }
@@ -248,6 +265,7 @@ async function startMockRealtimeWsServer(options: {
     receivedBinary,
     receivedHeaders,
     receivedUrls,
+    closeEvents,
   };
 }
 
@@ -330,6 +348,7 @@ describe("Cloud STT protocol adapters (Mock WebSocket providers)", () => {
     expect(res.text).toBe("OpenAI 实时转写");
     expect(res.preset).toBe("openai");
     expect(mock.receivedHeaders[0]?.authorization).toBe("Bearer sk-proj-test-openai-key-1234");
+    expect(mock.receivedHeaders[0]?.["openai-beta"]).toBe("realtime=v1");
     expect(mock.receivedUrls[0]).toBe("/api-ws/v1/realtime?intent=transcription");
     const update = mock.receivedFrames.find((frame) => frame.type === "session.update")!;
     expect(update).toMatchObject({
@@ -366,6 +385,7 @@ describe("Cloud STT protocol adapters (Mock WebSocket providers)", () => {
 
     expect(res.text).toBe("Qwen3 实时转写");
     expect(mock.receivedHeaders[0]?.authorization).toBe("Bearer sk-ws-dashscope-test-5678");
+    expect(mock.receivedHeaders[0]?.["openai-beta"]).toBe("realtime=v1");
     expect(mock.receivedUrls[0]).toBe("/api-ws/v1/realtime?model=qwen3-asr-flash-realtime");
     const update = mock.receivedFrames.find((frame) => frame.type === "session.update")!;
     expect(update).toMatchObject({
@@ -373,9 +393,10 @@ describe("Cloud STT protocol adapters (Mock WebSocket providers)", () => {
         input_audio_format: "pcm",
         sample_rate: 16_000,
         turn_detection: null,
-        input_audio_transcription: { model: "qwen3-asr-flash-realtime", language: "zh" },
+        input_audio_transcription: { language: "zh" },
       },
     });
+    expect((update.session as Record<string, unknown>).input_audio_transcription).not.toHaveProperty("model");
     expect(mock.receivedFrames.some((frame) => frame.type === "input_audio_buffer.append")).toBe(true);
     expect(mock.receivedFrames.some((frame) => frame.type === "session.finish")).toBe(true);
     expect(mock.receivedFrames.find((frame) => frame.type === "session.update")?.event_id).toEqual(expect.any(String));
@@ -383,6 +404,60 @@ describe("Cloud STT protocol adapters (Mock WebSocket providers)", () => {
       expect.any(String),
     );
     expect(JSON.stringify(mock.receivedFrames)).not.toMatch(/prompt|hotwords|keywords|corpus/i);
+  });
+
+  it("accepts a silent Qwen session.finished as a successful empty probe", async () => {
+    const mock = await startMockRealtimeWsServer({ provider: "qwen", qwenMode: "silent" });
+    const result = await testCloudSttConnection({
+      preset: "dashscope",
+      baseUrl: mock.wsUrl,
+      model: "qwen3-asr-flash-realtime",
+      apiKey: "sk-ws-dashscope-silent-5678",
+    });
+
+    expect(result).toMatchObject({ ok: true, model: "qwen3-asr-flash-realtime" });
+    expect(mock.receivedFrames.some((frame) => frame.type === "session.finish")).toBe(true);
+  });
+
+  it("uses text carried by Qwen session.finished when no completed event arrived", async () => {
+    const mock = await startMockRealtimeWsServer({
+      provider: "qwen",
+      qwenMode: "finished-text",
+      transcript: "session.finished 终稿",
+    });
+    const result = await transcribeWithCloudStt({
+      preset: "dashscope",
+      baseUrl: mock.wsUrl,
+      model: "qwen3-asr-flash-realtime",
+      apiKey: "sk-ws-dashscope-finished-text-5678",
+      bytes: createSilentProbeWav16k(400),
+      mime: "audio/wav",
+    });
+
+    expect(result.text).toBe("session.finished 终稿");
+  });
+
+  it("waits for session.finished after completed text before resolving and closing Qwen", async () => {
+    const mock = await startMockRealtimeWsServer({
+      provider: "qwen",
+      transcript: "completed then finished",
+      finishedDelayMs: 200,
+    });
+    const session = openCloudSttRealtimeSession({
+      preset: "dashscope",
+      baseUrl: mock.wsUrl,
+      model: "qwen3-asr-flash-realtime",
+      apiKey: "sk-ws-dashscope-lifecycle-5678",
+    });
+
+    await session.open();
+    session.pushPcm16k(createSilentProbePcm16k(200));
+    const pending = session.commit();
+    await vi.waitFor(() => expect(mock.receivedFrames.some((frame) => frame.type === "session.finish")).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(mock.closeEvents).toHaveLength(0);
+    await expect(pending).resolves.toMatchObject({ text: "completed then finished" });
+    await vi.waitFor(() => expect(mock.closeEvents.length).toBeGreaterThan(0));
   });
 
   it("DashScope Qwen3 publishes the unconfirmed stash in its first interim event", async () => {

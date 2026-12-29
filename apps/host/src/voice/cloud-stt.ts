@@ -503,6 +503,7 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
   private closed = false;
   private latestText = "";
   private qwenText = "";
+  private qwenFinalText: string | null = null;
   private readonly runTaskSentences = new Map<number, string>();
   private runTaskFallbackText = "";
   private dashScopeFinishSent = false;
@@ -568,7 +569,7 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
       const headers: Record<string, string> =
         this.provider === "volcengine_realtime"
           ? { "X-Api-Key": this.apiKey }
-          : { Authorization: `Bearer ${this.apiKey}` };
+          : { Authorization: `Bearer ${this.apiKey}`, "OpenAI-Beta": "realtime=v1" };
       this.ws = new WebSocket(url, { headers });
       this.attachSocketHandlers(this.ws);
     } catch (error) {
@@ -815,10 +816,7 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
           input_audio_format: "pcm",
           sample_rate: 16_000,
           turn_detection: null,
-          input_audio_transcription: {
-            model: this.model,
-            ...(this.language ? { language: this.language } : {}),
-          },
+          ...(this.language ? { input_audio_transcription: { language: this.language } } : {}),
         },
       });
       return;
@@ -884,7 +882,18 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
               : typeof output?.text === "string" && output.text.trim()
                 ? output.text
                 : this.latestText;
-      this.finish(text);
+      this.qwenFinalText = text.trim();
+      this.latestText = this.qwenFinalText;
+      return;
+    }
+    if (type === "session.finished") {
+      const eventText =
+        typeof message.transcript === "string" && message.transcript.trim()
+          ? message.transcript
+          : typeof message.text === "string" && message.text.trim()
+            ? message.text
+            : null;
+      this.finish(this.qwenFinalText ?? eventText ?? this.latestText);
       return;
     }
     if (type === "error" || type === "session.failed" || type.endsWith(".failed")) {
@@ -1028,6 +1037,7 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
     this.completed = true;
     this.cleanup();
     this.sendProviderClose();
+    this.resolveCommit();
     const socket = this.ws;
     this.ws = null;
     try {
@@ -1035,7 +1045,6 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
     } catch {
       // ignore close errors
     }
-    this.resolveCommit();
   }
 
   private sendProviderClose(): void {
