@@ -4,7 +4,10 @@ import {
   type CloudSttPresetId,
   type CloudSttTestRequest,
   type CloudSttTestResult,
+  type DashScopeRealtimeModelDef,
+  type DashScopeRealtimeModelNoteKind,
   getCloudSttPreset,
+  getDashScopeRealtimeModel,
   type LocalVoiceStatus,
   type VoiceConfigUpdate,
 } from "@ramulus/core";
@@ -71,6 +74,25 @@ function messageKey(key: string) {
 
 function presetName(t: ReturnType<typeof useT>, preset: CloudSttPresetDef) {
   return t(messageKey(PRESET_NAME_KEYS[preset.id]));
+}
+
+const DASHSCOPE_MODEL_NOTE_KEYS: Record<DashScopeRealtimeModelNoteKind, string> = {
+  qwenAsr: "voice.cloud.modelNote.qwenAsr",
+  runTaskAny: "voice.cloud.modelNote.runTaskAny",
+  runTask8k: "voice.cloud.modelNote.runTask8k",
+  runTask16k: "voice.cloud.modelNote.runTask16k",
+};
+
+function dashScopeRegionKey(model: DashScopeRealtimeModelDef): string {
+  return model.regions.length > 1
+    ? "voice.cloud.modelRegion.beijingSingapore"
+    : `voice.cloud.modelRegion.${model.regions[0] ?? model.suggestedRegion}`;
+}
+
+function dashScopeModelNote(t: ReturnType<typeof useT>, model: DashScopeRealtimeModelDef): string {
+  return t(messageKey(DASHSCOPE_MODEL_NOTE_KEYS[model.noteKind]), {
+    regions: t(messageKey(dashScopeRegionKey(model))),
+  });
 }
 
 export function VoiceCloudSttPanel({
@@ -311,14 +333,19 @@ export function VoiceCloudSttPanel({
   };
 
   const openMainModelMenu = (anchor: HTMLElement) => {
-    const items: MenuItem[] = activePreset.suggestedModels.map((model) => ({
-      label: model,
-      checked: activeEffectiveModel === model,
-      run: () => {
-        setDraftModel(model);
-        void patchPreset(activePreset.id, { model }, "cloudStt.model");
-      },
-    }));
+    const models = activePreset.modelCatalog ?? activePreset.suggestedModels.map((id) => ({ id }));
+    const items: MenuItem[] = models.map((model) => {
+      const dashScopeModel = getDashScopeRealtimeModel(model.id);
+      return {
+        label: model.id,
+        ...(dashScopeModel ? { sub: dashScopeModelNote(t, dashScopeModel) } : {}),
+        checked: activeEffectiveModel === model.id,
+        run: () => {
+          setDraftModel(model.id);
+          void patchPreset(activePreset.id, { model: model.id }, "cloudStt.model");
+        },
+      };
+    });
     api.overlays.menu(anchor, items, { align: "end", cls: "wide voice-picker-menu", toggle: true });
   };
 

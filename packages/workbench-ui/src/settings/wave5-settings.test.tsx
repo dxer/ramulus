@@ -1312,4 +1312,36 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
       cloud.fixture.dispose();
     }
   });
+
+  it("shows localized DashScope model capability and sample-rate notes without changing the chooser grammar", async () => {
+    const cloud = await createCloudFixtureClient({ mode: "cloud", savedKey: "sk-test-synthetic-9999" });
+    const app = mountWithClient(cloud.client);
+    try {
+      const dlg = await openSettingsPage("语音与朗读");
+      fireEvent.click(within(dlg).getByRole("button", { name: "服务商: OpenAI" }));
+      const providerMenu = await screen.findByRole("menu");
+      fireEvent.click(within(providerMenu).getByRole("menuitemradio", { name: /DashScope/ }));
+      await waitFor(() => expect(within(dlg).getByRole("button", { name: /服务商:.*DashScope/ })).toBeTruthy());
+
+      const modelButton = within(dlg).getByRole("button", { name: "模型: qwen3-asr-flash-realtime" });
+      fireEvent.click(modelButton);
+      const modelMenu = await screen.findByRole("menu");
+      const modelItems = within(modelMenu).getAllByRole("menuitemradio");
+      expect(modelItems).toHaveLength(10);
+      expect(within(modelMenu).getByRole("menuitemradio", { name: /qwen3-asr-flash-realtime/ }).textContent).toContain(
+        "Qwen-ASR 会话",
+      );
+      const fun8k = modelItems.find(
+        (item) => item.textContent?.startsWith("fun-asr-flash-8k-realtime") && !item.textContent.includes("2026"),
+      );
+      expect(fun8k?.textContent).toContain("8 kHz");
+      expect(
+        within(modelMenu).getByRole("menuitemradio", { name: /qwen-audio-3.1-asr-flash-message/ }).textContent,
+      ).toContain("已开启实时字幕");
+      expect(modelMenu.textContent).toContain("北京 / 新加坡");
+    } finally {
+      app.dispose();
+      cloud.fixture.dispose();
+    }
+  });
 });

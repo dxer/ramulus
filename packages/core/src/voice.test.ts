@@ -56,7 +56,9 @@ import {
   CLOUD_STT_PRESETS,
   CloudSttTestRequest,
   CloudSttTestResult,
+  DASHSCOPE_REALTIME_MODELS,
   DictationChunk,
+  getDashScopeRealtimeModel,
   RetiredCloudSttPresetId,
   VOICE_ACCEPT_HEADER,
   VOICE_VOCABULARY_ACCEPT,
@@ -83,6 +85,46 @@ describe("cloud STT contracts", () => {
     expect(CLOUD_STT_PRESETS.map((p) => p.supportsLanguage)).toEqual([false, true, true]);
     expect(CLOUD_STT_PRESETS[2]?.optionalAppId).toBeUndefined();
     expect(VoiceConfig.parse({}).cloudStt).toEqual({ preset: "volcengine", fallbackToLocal: true });
+  });
+  it("keeps the five default models while exposing the typed DashScope realtime catalog", () => {
+    expect(CLOUD_STT_PRESETS.flatMap((preset) => preset.suggestedModels)).toEqual([
+      "seed-asr-realtime-2.5-261225",
+      "seed-asr-realtime-2.0",
+      "qwen3-asr-flash-realtime",
+      "fun-asr-realtime",
+      "gpt-live-transcribe",
+    ]);
+    expect(DASHSCOPE_REALTIME_MODELS.map((model) => model.id)).toEqual([
+      "qwen3-asr-flash-realtime",
+      "qwen-audio-3.1-asr-flash-streaming",
+      "qwen-audio-3.0-asr-flash-streaming",
+      "fun-asr-realtime",
+      "fun-asr-realtime-2026-02-28",
+      "fun-asr-flash-8k-realtime",
+      "fun-asr-flash-8k-realtime-2026-01-28",
+      "paraformer-realtime-v2",
+      "paraformer-realtime-8k-v2",
+      "qwen-audio-3.1-asr-flash-message",
+    ]);
+    expect(CLOUD_STT_PRESETS.find((preset) => preset.id === "dashscope")?.modelCatalog).toBe(DASHSCOPE_REALTIME_MODELS);
+    expect(getDashScopeRealtimeModel("qwen3-asr-flash-realtime")).toMatchObject({
+      protocolFamily: "qwen_asr",
+      endpointSuffix: "/realtime",
+      inputTransport: "json_base64",
+      acceptedSampleRatesHz: [8_000, 16_000],
+      regions: ["beijing", "singapore"],
+      supportsInterimResults: true,
+      interimMode: "native",
+    });
+    expect(getDashScopeRealtimeModel("fun-asr-flash-8k-realtime")?.acceptedSampleRatesHz).toEqual([8_000]);
+    expect(getDashScopeRealtimeModel("qwen-audio-3.1-asr-flash-message")).toMatchObject({
+      protocolFamily: "run_task",
+      endpointSuffix: "/inference",
+      inputTransport: "binary_pcm",
+      acceptedSampleRatesHz: [16_000],
+      interimMode: "enabled",
+    });
+    expect(getDashScopeRealtimeModel("unsupported-model")).toBeNull();
   });
   it("keeps retired preset IDs outside the active schema", () => {
     expect(RetiredCloudSttPresetId.options).toEqual(["siliconflow", "groq", "custom_openai"]);

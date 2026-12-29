@@ -8223,6 +8223,14 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "voice.cloud.model.seedRealtime20": "Realtime ASR 2.0",
   "voice.cloud.model.qwenFlashRealtime": "Qwen realtime transcription model",
   "voice.cloud.model.funAsrRealtime": "Fun-ASR realtime transcription model",
+  "voice.cloud.modelNote.qwenAsr": "Сессия Qwen-ASR · 8 / 16 кГц · субтитры в реальном времени · {regions}",
+  "voice.cloud.modelNote.runTaskAny":
+    "Бинарный поток run-task · любая частота дискретизации · субтитры в реальном времени · {regions}",
+  "voice.cloud.modelNote.runTask8k": "Бинарный поток run-task · 8 кГц · субтитры в реальном времени · {regions}",
+  "voice.cloud.modelNote.runTask16k":
+    "Бинарный поток run-task · 16 кГц · субтитры в реальном времени включены · {regions}",
+  "voice.cloud.modelRegion.beijing": "Пекин",
+  "voice.cloud.modelRegion.beijingSingapore": "Пекин / Сингапур",
   "voice.cloud.model.gptLiveTranscribe": "Latest transcription model",
   "voice.cloud.keyPlaceholder.dashscope": "sk-…",
   "voice.cloud.keyPlaceholder.volcengine": "API key",

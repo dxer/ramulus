@@ -8525,6 +8525,13 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "voice.cloud.model.seedRealtime20": "Realtime ASR 2.0",
   "voice.cloud.model.qwenFlashRealtime": "Qwen realtime transcription model",
   "voice.cloud.model.funAsrRealtime": "Fun-ASR realtime transcription model",
+  "voice.cloud.modelNote.qwenAsr": "Session Qwen-ASR · 8 / 16 kHz · sous-titres en direct · {regions}",
+  "voice.cloud.modelNote.runTaskAny":
+    "Flux binaire run-task · fréquence d’échantillonnage libre · sous-titres en direct · {regions}",
+  "voice.cloud.modelNote.runTask8k": "Flux binaire run-task · 8 kHz · sous-titres en direct · {regions}",
+  "voice.cloud.modelNote.runTask16k": "Flux binaire run-task · 16 kHz · sous-titres en direct activés · {regions}",
+  "voice.cloud.modelRegion.beijing": "Pékin",
+  "voice.cloud.modelRegion.beijingSingapore": "Pékin / Singapour",
   "voice.cloud.model.gptLiveTranscribe": "Latest transcription model",
   "voice.cloud.keyPlaceholder.dashscope": "sk-…",
   "voice.cloud.keyPlaceholder.volcengine": "API key",
