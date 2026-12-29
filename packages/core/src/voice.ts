@@ -39,6 +39,165 @@ export type RetiredCloudSttPresetId = z.infer<typeof RetiredCloudSttPresetId>;
 export const CloudSttProtocol = z.enum(["volcengine_realtime", "dashscope_realtime", "openai_realtime"]);
 export type CloudSttProtocol = z.infer<typeof CloudSttProtocol>;
 
+export const DashScopeRealtimeProtocolFamily = z.enum(["qwen_asr", "run_task"]);
+export type DashScopeRealtimeProtocolFamily = z.infer<typeof DashScopeRealtimeProtocolFamily>;
+export const DashScopeRealtimeInputTransport = z.enum(["json_base64", "binary_pcm"]);
+export type DashScopeRealtimeInputTransport = z.infer<typeof DashScopeRealtimeInputTransport>;
+export const DashScopeRealtimeRegion = z.enum(["beijing", "singapore"]);
+export type DashScopeRealtimeRegion = z.infer<typeof DashScopeRealtimeRegion>;
+export type DashScopeRealtimeSampleRates = "any" | readonly number[];
+export type DashScopeRealtimeModelNoteKind = "qwenAsr" | "runTaskAny" | "runTask8k" | "runTask16k";
+
+/**
+ * DashScope's realtime ASR catalog is kept in Core so every client can render
+ * the same model capabilities without duplicating provider facts.
+ *
+ * `interimMode: "enabled"` means the request must opt in to intermediate
+ * results. It is used by Qwen-Audio-ASR-Message so the Composer can keep live
+ * captions while preserving the provider's default final-only behavior.
+ */
+export interface DashScopeRealtimeModelDef {
+  readonly id: string;
+  readonly protocolFamily: DashScopeRealtimeProtocolFamily;
+  readonly endpointSuffix: "/realtime" | "/inference";
+  readonly inputTransport: DashScopeRealtimeInputTransport;
+  readonly acceptedSampleRatesHz: DashScopeRealtimeSampleRates;
+  readonly supportsInterimResults: true;
+  readonly interimMode: "native" | "enabled";
+  readonly regions: readonly DashScopeRealtimeRegion[];
+  readonly suggestedRegion: DashScopeRealtimeRegion;
+  readonly noteKind: DashScopeRealtimeModelNoteKind;
+}
+
+export const DASHSCOPE_REALTIME_MODELS: readonly DashScopeRealtimeModelDef[] = [
+  {
+    id: "qwen3-asr-flash-realtime",
+    protocolFamily: "qwen_asr",
+    endpointSuffix: "/realtime",
+    inputTransport: "json_base64",
+    acceptedSampleRatesHz: [8_000, 16_000],
+    supportsInterimResults: true,
+    interimMode: "native",
+    regions: ["beijing", "singapore"],
+    suggestedRegion: "beijing",
+    noteKind: "qwenAsr",
+  },
+  {
+    id: "qwen-audio-3.1-asr-flash-streaming",
+    protocolFamily: "run_task",
+    endpointSuffix: "/inference",
+    inputTransport: "binary_pcm",
+    acceptedSampleRatesHz: "any",
+    supportsInterimResults: true,
+    interimMode: "native",
+    regions: ["beijing", "singapore"],
+    suggestedRegion: "beijing",
+    noteKind: "runTaskAny",
+  },
+  {
+    id: "qwen-audio-3.0-asr-flash-streaming",
+    protocolFamily: "run_task",
+    endpointSuffix: "/inference",
+    inputTransport: "binary_pcm",
+    acceptedSampleRatesHz: "any",
+    supportsInterimResults: true,
+    interimMode: "native",
+    regions: ["beijing", "singapore"],
+    suggestedRegion: "beijing",
+    noteKind: "runTaskAny",
+  },
+  {
+    id: "fun-asr-realtime",
+    protocolFamily: "run_task",
+    endpointSuffix: "/inference",
+    inputTransport: "binary_pcm",
+    acceptedSampleRatesHz: "any",
+    supportsInterimResults: true,
+    interimMode: "native",
+    regions: ["beijing", "singapore"],
+    suggestedRegion: "beijing",
+    noteKind: "runTaskAny",
+  },
+  {
+    id: "fun-asr-realtime-2026-02-28",
+    protocolFamily: "run_task",
+    endpointSuffix: "/inference",
+    inputTransport: "binary_pcm",
+    acceptedSampleRatesHz: "any",
+    supportsInterimResults: true,
+    interimMode: "native",
+    regions: ["beijing"],
+    suggestedRegion: "beijing",
+    noteKind: "runTaskAny",
+  },
+  {
+    id: "fun-asr-flash-8k-realtime",
+    protocolFamily: "run_task",
+    endpointSuffix: "/inference",
+    inputTransport: "binary_pcm",
+    acceptedSampleRatesHz: [8_000],
+    supportsInterimResults: true,
+    interimMode: "native",
+    regions: ["beijing"],
+    suggestedRegion: "beijing",
+    noteKind: "runTask8k",
+  },
+  {
+    id: "fun-asr-flash-8k-realtime-2026-01-28",
+    protocolFamily: "run_task",
+    endpointSuffix: "/inference",
+    inputTransport: "binary_pcm",
+    acceptedSampleRatesHz: [8_000],
+    supportsInterimResults: true,
+    interimMode: "native",
+    regions: ["beijing"],
+    suggestedRegion: "beijing",
+    noteKind: "runTask8k",
+  },
+  {
+    id: "paraformer-realtime-v2",
+    protocolFamily: "run_task",
+    endpointSuffix: "/inference",
+    inputTransport: "binary_pcm",
+    acceptedSampleRatesHz: "any",
+    supportsInterimResults: true,
+    interimMode: "native",
+    regions: ["beijing"],
+    suggestedRegion: "beijing",
+    noteKind: "runTaskAny",
+  },
+  {
+    id: "paraformer-realtime-8k-v2",
+    protocolFamily: "run_task",
+    endpointSuffix: "/inference",
+    inputTransport: "binary_pcm",
+    acceptedSampleRatesHz: [8_000],
+    supportsInterimResults: true,
+    interimMode: "native",
+    regions: ["beijing"],
+    suggestedRegion: "beijing",
+    noteKind: "runTask8k",
+  },
+  {
+    id: "qwen-audio-3.1-asr-flash-message",
+    protocolFamily: "run_task",
+    endpointSuffix: "/inference",
+    inputTransport: "binary_pcm",
+    acceptedSampleRatesHz: [16_000],
+    supportsInterimResults: true,
+    interimMode: "enabled",
+    regions: ["beijing", "singapore"],
+    suggestedRegion: "beijing",
+    noteKind: "runTask16k",
+  },
+] as const;
+
+export const DASHSCOPE_REALTIME_MODEL_CATALOG = DASHSCOPE_REALTIME_MODELS;
+
+export function getDashScopeRealtimeModel(model: string | null | undefined): DashScopeRealtimeModelDef | null {
+  return DASHSCOPE_REALTIME_MODELS.find((entry) => entry.id === model) ?? null;
+}
+
 export interface CloudSttPresetDef {
   readonly id: CloudSttPresetId;
   readonly protocol: CloudSttProtocol;
@@ -49,6 +208,7 @@ export interface CloudSttPresetDef {
   readonly streaming: true;
   readonly optionalAppId?: boolean;
   readonly suggestedModels: readonly string[];
+  readonly modelCatalog?: readonly DashScopeRealtimeModelDef[];
 }
 export const CLOUD_STT_PRESETS: readonly CloudSttPresetDef[] = [
   {
@@ -70,6 +230,7 @@ export const CLOUD_STT_PRESETS: readonly CloudSttPresetDef[] = [
     supportsLanguage: true,
     streaming: true,
     suggestedModels: ["qwen3-asr-flash-realtime", "fun-asr-realtime"],
+    modelCatalog: DASHSCOPE_REALTIME_MODELS,
   },
   {
     id: "openai",
