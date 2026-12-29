@@ -37,6 +37,19 @@ it("flushes 220ms PCM deltas from index zero and commits the remaining tail", as
   ]);
 });
 
+it("forwards a later upstream interim without waiting for finalization", async () => {
+  const { previewVoiceDictation, show, session } = begin();
+  previewVoiceDictation.mockResolvedValueOnce("").mockResolvedValueOnce("首字草稿");
+
+  session.append(new Uint8Array(220 * 32).fill(1), 0);
+  await vi.waitFor(() => expect(previewVoiceDictation).toHaveBeenCalledOnce());
+  expect(show).not.toHaveBeenCalled();
+
+  session.append(new Uint8Array(220 * 32).fill(2), 0);
+  await vi.waitFor(() => expect(show).toHaveBeenCalledWith("首字草稿"));
+  session.cancel();
+});
+
 it("returns null after a stream error so the caller can submit the retained WAV", async () => {
   const { previewVoiceDictation, session, show } = begin();
   previewVoiceDictation.mockRejectedValueOnce(new Error("stream closed"));

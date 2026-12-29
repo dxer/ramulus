@@ -107,6 +107,7 @@ async function startMockVolcengineWsServer(options?: {
 async function startMockRealtimeWsServer(options: {
   provider: "qwen" | "fun" | "openai";
   transcript?: string;
+  interim?: { text: string; stash: string };
   rejectUpgrade?: { status: number; code?: string; message?: string; body?: string };
   fail?: { code: string; message: string };
 }) {
@@ -164,7 +165,16 @@ async function startMockRealtimeWsServer(options: {
           return;
         }
         if (options.provider === "qwen") {
-          if (msg.type === "input_audio_buffer.commit") {
+          if (msg.type === "session.update") {
+            ws.send(JSON.stringify({ type: "session.updated", session: { id: "qwen-session" } }));
+          } else if (msg.type === "input_audio_buffer.append" && options.interim) {
+            ws.send(
+              JSON.stringify({
+                type: "conversation.item.input_audio_transcription.text",
+                ...options.interim,
+              }),
+            );
+          } else if (msg.type === "input_audio_buffer.commit") {
             ws.send(JSON.stringify({ type: "conversation.item.input_audio_transcription.delta", delta: "Qwen " }));
             ws.send(
               JSON.stringify({
@@ -350,7 +360,31 @@ describe("Cloud STT protocol adapters (Mock WebSocket providers)", () => {
     });
     expect(mock.receivedFrames.some((frame) => frame.type === "input_audio_buffer.append")).toBe(true);
     expect(mock.receivedFrames.some((frame) => frame.type === "session.finish")).toBe(true);
+    expect(mock.receivedFrames.find((frame) => frame.type === "session.update")?.event_id).toEqual(expect.any(String));
+    expect(mock.receivedFrames.find((frame) => frame.type === "input_audio_buffer.append")?.event_id).toEqual(
+      expect.any(String),
+    );
     expect(JSON.stringify(mock.receivedFrames)).not.toMatch(/prompt|hotwords|keywords|corpus/i);
+  });
+
+  it("DashScope Qwen3 publishes the unconfirmed stash in its first interim event", async () => {
+    const mock = await startMockRealtimeWsServer({
+      provider: "qwen",
+      interim: { text: "", stash: "首字草稿" },
+      transcript: "首字草稿最终稿",
+    });
+    const session = openCloudSttRealtimeSession({
+      preset: "dashscope",
+      baseUrl: mock.wsUrl,
+      model: "qwen3-asr-flash-realtime",
+      apiKey: "sk-ws-dashscope-test-interim-1234",
+      language: "zh-CN",
+    });
+
+    await session.open();
+    session.pushPcm16k(createSilentProbePcm16k(220));
+    await vi.waitFor(() => expect(session.getLatestText()).toBe("首字草稿"));
+    session.close();
   });
 
   it("DashScope Fun-ASR sends run-task duplex setup, raw PCM binary, and finish-task", async () => {
@@ -390,6 +424,14 @@ describe("Cloud STT protocol adapters (Mock WebSocket providers)", () => {
         (frame) => (frame.header as Record<string, unknown> | undefined)?.action === "finish-task",
       ),
     ).toBe(true);
+    const finishTask = mock.receivedFrames.find(
+      (frame) => (frame.header as Record<string, unknown> | undefined)?.action === "finish-task",
+    )!;
+    const runHeader = runTask.header as Record<string, unknown>;
+    expect(finishTask).toMatchObject({
+      header: { action: "finish-task", streaming: "duplex", task_id: runHeader.task_id },
+      payload: { input: {} },
+    });
     expect(JSON.stringify(mock.receivedFrames)).not.toMatch(/prompt|hotwords|keywords|corpus/i);
   });
 

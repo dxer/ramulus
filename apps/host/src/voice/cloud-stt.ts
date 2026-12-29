@@ -756,6 +756,7 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
   private onQwenMessage(type: string, message: SocketMessage): void {
     if (type === "session.created") {
       this.sendJson({
+        event_id: randomUUID(),
         type: "session.update",
         session: {
           input_audio_format: "pcm",
@@ -767,6 +768,9 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
           },
         },
       });
+      return;
+    }
+    if (type === "session.updated") {
       this.ready = true;
       this.flushPending();
       this.maybeCommit();
@@ -781,13 +785,17 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
       return;
     }
     if (type.endsWith(".text") || type === "text") {
-      const text =
-        typeof message.text === "string"
-          ? message.text
-          : typeof message.transcript === "string"
-            ? message.transcript
-            : "";
-      if (text) {
+      const hasConfirmedText = typeof message.text === "string";
+      const hasStash = typeof message.stash === "string";
+      const hasTranscript = typeof message.transcript === "string";
+      if (hasConfirmedText || hasStash) {
+        // Qwen sends the confirmed prefix in `text` and the still-correctable
+        // first words in `stash`. The UI needs both for a true interim result.
+        const text = `${hasConfirmedText ? message.text : ""}${hasStash ? message.stash : ""}`;
+        this.qwenText = text;
+        this.latestText = text;
+      } else if (hasTranscript) {
+        const text = message.transcript as string;
         this.qwenText = text;
         this.latestText = text;
       }
@@ -891,7 +899,7 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
     }
     const audio =
       this.provider === "openai_realtime" ? upsamplePcm16kTo24k(pcm).toString("base64") : pcm.toString("base64");
-    this.sendJson({ type: "input_audio_buffer.append", audio });
+    this.sendJson({ type: "input_audio_buffer.append", event_id: randomUUID(), audio });
   }
 
   private maybeCommit(): void {
@@ -900,11 +908,14 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
     if (this.closed) return;
     this.commitSent = true;
     if (this.provider === "dashscope_realtime" && /fun-asr/i.test(this.model)) {
-      this.sendJson({ header: { action: "finish-task", task_id: this.taskId }, payload: {} });
+      this.sendJson({
+        header: { action: "finish-task", task_id: this.taskId, streaming: "duplex" },
+        payload: { input: {} },
+      });
       return;
     }
-    this.sendJson({ type: "input_audio_buffer.commit" });
-    if (this.provider === "dashscope_realtime") this.sendJson({ type: "session.finish" });
+    this.sendJson({ type: "input_audio_buffer.commit", event_id: randomUUID() });
+    if (this.provider === "dashscope_realtime") this.sendJson({ type: "session.finish", event_id: randomUUID() });
   }
 
   private flushPending(): void {
