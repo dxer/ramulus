@@ -357,7 +357,7 @@ describe("Cloud STT protocol adapters (Mock WebSocket providers)", () => {
     expect(res.text).toBe("OpenAI 实时转写");
     expect(res.preset).toBe("openai");
     expect(mock.receivedHeaders[0]?.authorization).toBe("Bearer sk-proj-test-openai-key-1234");
-    expect(mock.receivedHeaders[0]?.["openai-beta"]).toBe("realtime=v1");
+    expect(mock.receivedHeaders[0]?.["openai-beta"]).toBeUndefined();
     expect(mock.receivedUrls[0]).toBe("/api-ws/v1/realtime?intent=transcription");
     const update = mock.receivedFrames.find((frame) => frame.type === "session.update")!;
     expect(update).toMatchObject({

@@ -599,7 +599,10 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
       const headers: Record<string, string> =
         this.provider === "volcengine_realtime"
           ? { "X-Api-Key": this.apiKey }
-          : { Authorization: `Bearer ${this.apiKey}`, "OpenAI-Beta": "realtime=v1" };
+          : {
+              Authorization: `Bearer ${this.apiKey}`,
+              ...(this.provider === "dashscope_realtime" ? { "OpenAI-Beta": "realtime=v1" } : {}),
+            };
       this.ws = new WebSocket(url, { headers });
       this.attachSocketHandlers(this.ws);
     } catch (error) {
