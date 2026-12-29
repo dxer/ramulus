@@ -5,7 +5,9 @@ import {
   type CloudSttPresetId,
   type CloudSttProtocol,
   type CloudSttTestResult,
+  type DashScopeRealtimeModelDefinition,
   getCloudSttPreset,
+  getDashScopeRealtimeModel,
   type VoiceTerm,
 } from "@ramulus/core";
 import { type RawData, WebSocket } from "ws";
@@ -313,15 +315,20 @@ function realtimeWsUrl(baseUrl: string, endpoint: string, query?: Record<string,
   return url.toString();
 }
 
-function providerSessionUrl(protocol: CloudSttProtocol, baseUrl: string, model: string): string {
+function providerSessionUrl(
+  protocol: CloudSttProtocol,
+  baseUrl: string,
+  model: string,
+  dashScopeModel?: DashScopeRealtimeModelDefinition,
+): string {
   if (protocol === "volcengine_realtime") return realtimeWsUrl(baseUrl, "");
   if (protocol === "dashscope_realtime") {
-    if (/fun-asr/i.test(model)) {
-      const url = new URL(realtimeWsUrl(baseUrl, "/inference"));
+    if (dashScopeModel?.protocol === "run_task_binary") {
+      const url = new URL(realtimeWsUrl(baseUrl, dashScopeModel.endpointSuffix));
       url.search = "";
       return url.toString();
     }
-    const url = new URL(realtimeWsUrl(baseUrl, "/realtime"));
+    const url = new URL(realtimeWsUrl(baseUrl, dashScopeModel?.endpointSuffix ?? "/realtime"));
     for (const key of [...url.searchParams.keys()]) if (key.toLowerCase() === "model") url.searchParams.delete(key);
     url.searchParams.set("model", model);
     return url.toString();
@@ -387,6 +394,26 @@ export function upsamplePcm16kTo24k(pcm: Buffer): Buffer {
   return output;
 }
 
+/** Downsample signed little-endian PCM16 from the Host's 16 kHz canonical path to 8 kHz. */
+export function downsamplePcm16kTo8k(pcm: Buffer): Buffer {
+  if (pcm.byteLength === 0) return Buffer.alloc(0);
+  if (pcm.byteLength % 2 !== 0) {
+    throw new VoiceError(400, "unsupported_audio_format", "Cloud STT requires 16-bit PCM audio.");
+  }
+  const inputSamples = pcm.byteLength / 2;
+  const outputSamples = Math.ceil(inputSamples / 2);
+  const output = Buffer.allocUnsafe(outputSamples * 2);
+  for (let index = 0; index < outputSamples; index += 1) {
+    const first = pcm.readInt16LE(index * 4);
+    const secondOffset = index * 4 + 2;
+    const second = secondOffset < pcm.byteLength ? pcm.readInt16LE(secondOffset) : first;
+    output.writeInt16LE(Math.round((first + second) / 2), index * 2);
+  }
+  return output;
+}
+
+export const downsamplePcm16To8k = downsamplePcm16kTo8k;
+
 function messageType(message: SocketMessage): string {
   if (typeof message.type === "string") return message.type;
   const header = message.header && typeof message.header === "object" ? (message.header as SocketMessage) : null;
@@ -401,13 +428,19 @@ function messageError(message: SocketMessage): { code: string; message: string }
   const header = message.header && typeof message.header === "object" ? (message.header as SocketMessage) : null;
   const payload = message.payload && typeof message.payload === "object" ? (message.payload as SocketMessage) : null;
   const payloadError = payload?.error && typeof payload.error === "object" ? (payload.error as SocketMessage) : null;
-  const code = [nested?.code, header?.code, header?.status_code, payloadError?.code, message.code].find(
-    (value) => typeof value === "string" || typeof value === "number",
-  );
+  const code = [
+    nested?.code,
+    header?.code,
+    header?.error_code,
+    header?.status_code,
+    payloadError?.code,
+    message.code,
+  ].find((value) => typeof value === "string" || typeof value === "number");
   const text = [
     nested?.message,
     nested?.msg,
     header?.message,
+    header?.error_message,
     header?.status_text,
     payloadError?.message,
     message.message,
@@ -443,6 +476,7 @@ function classifyRealtimeError(
 
 class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
   private readonly provider: RealtimeProvider;
+  private readonly dashScopeModel: DashScopeRealtimeModelDefinition | undefined;
   private readonly baseUrl: string;
   private readonly model: string;
   private readonly apiKey: string;
@@ -469,14 +503,23 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
   private closed = false;
   private latestText = "";
   private qwenText = "";
-  private funConfirmed = "";
-  private funCurrent = "";
+  private readonly runTaskSentences = new Map<number, string>();
+  private runTaskFallbackText = "";
+  private dashScopeFinishSent = false;
   private timeoutTimer: ReturnType<typeof setTimeout> | null = null;
   private abortListener: (() => void) | null = null;
 
   constructor(options: CloudSttRealtimeSessionOptions) {
     const preset = getCloudSttPreset(options.preset);
     this.provider = preset.protocol;
+    this.dashScopeModel = this.provider === "dashscope_realtime" ? getDashScopeRealtimeModel(options.model) : undefined;
+    if (this.provider === "dashscope_realtime" && !this.dashScopeModel) {
+      throw new VoiceError(
+        400,
+        "cloud_stt_model_unsupported",
+        `DashScope realtime model is unsupported: ${options.model.trim() || "(empty)"}.`,
+      );
+    }
     this.baseUrl = normalizeBaseUrl(options.baseUrl, this.provider);
     this.model = options.model.trim();
     this.apiKey = options.apiKey.trim();
@@ -486,6 +529,14 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
     this.timeoutMs = Math.max(1, options.timeoutMs ?? DEFAULT_CLOUD_STT_TIMEOUT_MS);
     this.now = options.now ?? (() => Date.now());
     this.startedAt = this.now();
+  }
+
+  private isDashScopeRunTask(): boolean {
+    return this.provider === "dashscope_realtime" && this.dashScopeModel?.protocol === "run_task_binary";
+  }
+
+  private dashScopeInputRate(): 8_000 | 16_000 {
+    return this.dashScopeModel?.sampleRate === 8_000 ? 8_000 : 16_000;
   }
 
   open(): Promise<void> {
@@ -513,7 +564,7 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
       this.signal.addEventListener("abort", this.abortListener, { once: true });
     }
     try {
-      const url = providerSessionUrl(this.provider, this.baseUrl, this.model);
+      const url = providerSessionUrl(this.provider, this.baseUrl, this.model, this.dashScopeModel);
       const headers: Record<string, string> =
         this.provider === "volcengine_realtime"
           ? { "X-Api-Key": this.apiKey }
@@ -567,7 +618,7 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
 
   close(): void {
     if (this.closed) return;
-    this.sendVolcengineClose();
+    this.sendProviderClose();
     this.closed = true;
     this.cleanup();
     const socket = this.ws;
@@ -656,7 +707,8 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
       return;
     }
     if (this.provider === "dashscope_realtime") {
-      if (/fun-asr/i.test(this.model)) {
+      if (this.isDashScopeRunTask()) {
+        const sampleRate = this.dashScopeInputRate();
         this.sendJson({
           header: { action: "run-task", task_id: this.taskId, streaming: "duplex" },
           payload: {
@@ -666,7 +718,8 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
             model: this.model,
             parameters: {
               format: "pcm",
-              sample_rate: 16_000,
+              sample_rate: sampleRate,
+              ...(this.dashScopeModel?.intermediateResultEnabled ? { intermediate_result_enabled: true } : {}),
               ...(this.language ? { language_hints: [this.language] } : {}),
             },
             input: {},
@@ -712,7 +765,7 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
         return;
       }
       if (this.provider === "dashscope_realtime") {
-        if (/fun-asr/i.test(this.model)) this.onFunAsrMessage(type, message);
+        if (this.isDashScopeRunTask()) this.onRunTaskMessage(type, message);
         else this.onQwenMessage(type, message);
         return;
       }
@@ -785,29 +838,52 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
       return;
     }
     if (type.endsWith(".text") || type === "text") {
-      const hasConfirmedText = typeof message.text === "string";
-      const hasStash = typeof message.stash === "string";
-      const hasTranscript = typeof message.transcript === "string";
+      const payload =
+        message.payload && typeof message.payload === "object" ? (message.payload as SocketMessage) : null;
+      const output = payload?.output && typeof payload.output === "object" ? (payload.output as SocketMessage) : null;
+      const sentence =
+        output?.sentence && typeof output.sentence === "object" ? (output.sentence as SocketMessage) : null;
+      const stashValue = message.stash ?? sentence?.stash ?? output?.stash;
+      const stash =
+        typeof stashValue === "string"
+          ? stashValue
+          : stashValue && typeof stashValue === "object"
+            ? (stashValue as SocketMessage).text
+            : undefined;
+      const confirmedValue = message.text ?? sentence?.text ?? output?.text;
+      const transcriptValue = message.transcript ?? sentence?.transcript ?? output?.transcript;
+      const hasConfirmedText = typeof confirmedValue === "string";
+      const hasStash = typeof stash === "string";
+      const hasTranscript = typeof transcriptValue === "string";
       if (hasConfirmedText || hasStash) {
         // Qwen sends the confirmed prefix in `text` and the still-correctable
         // first words in `stash`. The UI needs both for a true interim result.
-        const text = `${hasConfirmedText ? message.text : ""}${hasStash ? message.stash : ""}`;
+        const text = `${hasConfirmedText ? confirmedValue : ""}${hasStash ? stash : ""}`;
         this.qwenText = text;
         this.latestText = text;
       } else if (hasTranscript) {
-        const text = message.transcript as string;
+        const text = transcriptValue as string;
         this.qwenText = text;
         this.latestText = text;
       }
       return;
     }
     if (type.endsWith(".completed") || type === "completed") {
+      const payload =
+        message.payload && typeof message.payload === "object" ? (message.payload as SocketMessage) : null;
+      const output = payload?.output && typeof payload.output === "object" ? (payload.output as SocketMessage) : null;
+      const sentence =
+        output?.sentence && typeof output.sentence === "object" ? (output.sentence as SocketMessage) : null;
       const text =
         typeof message.transcript === "string" && message.transcript.trim()
           ? message.transcript
-          : typeof message.text === "string" && message.text.trim()
-            ? message.text
-            : this.latestText;
+          : typeof sentence?.text === "string" && sentence.text.trim()
+            ? sentence.text
+            : typeof message.text === "string" && message.text.trim()
+              ? message.text
+              : typeof output?.text === "string" && output.text.trim()
+                ? output.text
+                : this.latestText;
       this.finish(text);
       return;
     }
@@ -816,7 +892,7 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
     }
   }
 
-  private onFunAsrMessage(type: string, message: SocketMessage): void {
+  private onRunTaskMessage(type: string, message: SocketMessage): void {
     if (type === "task-started" || type.endsWith(".task-started")) {
       this.ready = true;
       this.flushPending();
@@ -824,12 +900,12 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
       return;
     }
     if (type === "result-generated" || type.endsWith(".result-generated")) {
-      this.updateFunSentence(message);
+      this.updateRunTaskSentence(message);
       return;
     }
     if (type === "task-finished" || type.endsWith(".task-finished")) {
-      this.updateFunSentence(message);
-      this.finish(this.funConfirmed + this.funCurrent);
+      this.updateRunTaskSentence(message);
+      this.finish(this.latestText);
       return;
     }
     if (type === "error" || type === "task-failed" || type.endsWith(".failed")) {
@@ -837,7 +913,7 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
     }
   }
 
-  private updateFunSentence(message: SocketMessage): void {
+  private updateRunTaskSentence(message: SocketMessage): void {
     const payload = message.payload && typeof message.payload === "object" ? (message.payload as SocketMessage) : null;
     const output = payload?.output && typeof payload.output === "object" ? (payload.output as SocketMessage) : null;
     const sentenceValue = output?.sentence;
@@ -847,22 +923,19 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
         : Array.isArray(sentenceValue) && sentenceValue[0] && typeof sentenceValue[0] === "object"
           ? (sentenceValue[0] as SocketMessage)
           : null;
+    if (sentence?.heartbeat === true || output?.heartbeat === true || message.heartbeat === true) return;
     const text = [sentence?.text, output?.text, message.text].find((value) => typeof value === "string");
     if (typeof text !== "string") return;
-    const ended = [
-      sentence?.sentence_end,
-      sentence?.is_final,
-      sentence?.final,
-      output?.sentence_end,
-      message.sentence_end,
-    ].some((value) => value === true || value === "true" || value === 1);
-    if (ended) {
-      this.funConfirmed += text || this.funCurrent;
-      this.funCurrent = "";
+    const sentenceId = [sentence?.sentence_id, sentence?.sentenceId, message.sentence_id, message.sentenceId].find(
+      (value) => typeof value === "number" || (typeof value === "string" && /^\d+$/.test(value)),
+    );
+    if (sentenceId !== undefined) {
+      this.runTaskSentences.set(Number(sentenceId), text);
     } else {
-      this.funCurrent = text;
+      this.runTaskFallbackText = text;
     }
-    this.latestText = this.funConfirmed + this.funCurrent;
+    this.latestText =
+      this.runTaskSentences.size > 0 ? [...this.runTaskSentences.values()].join("") : this.runTaskFallbackText;
   }
 
   private onOpenAiMessage(type: string, message: SocketMessage): void {
@@ -893,8 +966,9 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
       }
       return;
     }
-    if (this.provider === "dashscope_realtime" && /fun-asr/i.test(this.model)) {
-      this.sendBinary(pcm);
+    if (this.isDashScopeRunTask()) {
+      const audio = this.dashScopeInputRate() === 8_000 ? downsamplePcm16kTo8k(pcm) : pcm;
+      this.sendBinary(audio);
       return;
     }
     const audio =
@@ -907,7 +981,8 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
     this.flushPending();
     if (this.closed) return;
     this.commitSent = true;
-    if (this.provider === "dashscope_realtime" && /fun-asr/i.test(this.model)) {
+    if (this.isDashScopeRunTask()) {
+      this.dashScopeFinishSent = true;
       this.sendJson({
         header: { action: "finish-task", task_id: this.taskId, streaming: "duplex" },
         payload: { input: {} },
@@ -915,7 +990,10 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
       return;
     }
     this.sendJson({ type: "input_audio_buffer.commit", event_id: randomUUID() });
-    if (this.provider === "dashscope_realtime") this.sendJson({ type: "session.finish", event_id: randomUUID() });
+    if (this.provider === "dashscope_realtime") {
+      this.closeFrameSent = true;
+      this.sendJson({ type: "session.finish", event_id: randomUUID() });
+    }
   }
 
   private flushPending(): void {
@@ -949,7 +1027,7 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
     this.latestText = text.trim();
     this.completed = true;
     this.cleanup();
-    this.sendVolcengineClose();
+    this.sendProviderClose();
     const socket = this.ws;
     this.ws = null;
     try {
@@ -960,11 +1038,30 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
     this.resolveCommit();
   }
 
-  private sendVolcengineClose(): void {
-    if (this.provider !== "volcengine_realtime" || this.closeFrameSent || !this.isSocketOpen()) return;
-    this.closeFrameSent = true;
+  private sendProviderClose(): void {
+    if (!this.isSocketOpen()) return;
     try {
-      this.sendJson({ type: "session.close", event_id: randomUUID() });
+      if (this.provider === "volcengine_realtime") {
+        if (this.closeFrameSent) return;
+        this.closeFrameSent = true;
+        this.sendJson({ type: "session.close", event_id: randomUUID() });
+        return;
+      }
+      if (this.provider === "dashscope_realtime") {
+        if (this.isDashScopeRunTask()) {
+          if (!this.ready || this.dashScopeFinishSent) return;
+          this.dashScopeFinishSent = true;
+          this.sendJson({
+            header: { action: "finish-task", task_id: this.taskId, streaming: "duplex" },
+            payload: { input: {} },
+          });
+          return;
+        }
+        if (!this.closeFrameSent) {
+          this.closeFrameSent = true;
+          this.sendJson({ type: "session.finish", event_id: randomUUID() });
+        }
+      }
     } catch {
       // Best effort cleanup. Do not delay the completed transcript or cancellation.
     }
@@ -991,6 +1088,7 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
 
   private fail(error: VoiceError): void {
     if (this.closed || this.completed) return;
+    if (error.code === "aborted" || error.code === "cloud_stt_timeout") this.sendProviderClose();
     this.closed = true;
     this.cleanup();
     const socket = this.ws;

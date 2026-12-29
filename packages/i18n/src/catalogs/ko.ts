@@ -8178,6 +8178,7 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "voice.cloud.modelNote.runTask16k": "run-task 바이너리 스트림 · 16 kHz · 실시간 자막 활성화 · {regions}",
   "voice.cloud.modelRegion.beijing": "베이징",
   "voice.cloud.modelRegion.beijingSingapore": "베이징 / 싱가포르",
+  "voice.cloud.modelRegion.beijingSingaporeFrankfurt": "베이징 / 싱가포르 / 프랑크푸르트",
   "voice.cloud.model.gptLiveTranscribe": "Latest transcription model",
   "voice.cloud.keyPlaceholder.dashscope": "sk-…",
   "voice.cloud.keyPlaceholder.volcengine": "API key",

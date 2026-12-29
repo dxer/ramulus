@@ -11,6 +11,7 @@ import { Repo } from "../storage/repo.ts";
 import {
   createSilentProbePcm16k,
   createSilentProbeWav16k,
+  downsamplePcm16kTo8k,
   maskCloudSttSecret,
   openCloudSttRealtimeSession,
   redactSecretsFromText,
@@ -108,6 +109,9 @@ async function startMockRealtimeWsServer(options: {
   provider: "qwen" | "fun" | "openai";
   transcript?: string;
   interim?: { text: string; stash: string };
+  interimSentence?: { sentenceId: number; text: string };
+  finalSentence?: { sentenceId: number; text: string };
+  suppressStart?: boolean;
   rejectUpgrade?: { status: number; code?: string; message?: string; body?: string };
   fail?: { code: string; message: string };
 }) {
@@ -145,10 +149,17 @@ async function startMockRealtimeWsServer(options: {
         if (isBinary) {
           receivedBinary.push(Buffer.from(raw as Buffer));
           if (options.provider === "fun") {
+            const sentence = options.interimSentence
+              ? {
+                  sentence_id: options.interimSentence.sentenceId,
+                  text: options.interimSentence.text,
+                  sentence_end: false,
+                }
+              : { text: "fun partial", sentence_end: false };
             ws.send(
               JSON.stringify({
                 header: { name: "result-generated" },
-                payload: { output: { sentence: { text: "fun partial", sentence_end: false } } },
+                payload: { output: { sentence } },
               }),
             );
           }
@@ -193,12 +204,19 @@ async function startMockRealtimeWsServer(options: {
         }
         if (options.provider === "fun") {
           if ((msg.header as Record<string, unknown> | undefined)?.action === "run-task") {
-            ws.send(JSON.stringify({ header: { name: "task-started" } }));
+            if (!options.suppressStart) ws.send(JSON.stringify({ header: { name: "task-started" } }));
           } else if ((msg.header as Record<string, unknown> | undefined)?.action === "finish-task") {
+            const sentence = options.finalSentence
+              ? {
+                  sentence_id: options.finalSentence.sentenceId,
+                  text: options.finalSentence.text,
+                  sentence_end: true,
+                }
+              : { text: options.transcript ?? "Fun transcript", sentence_end: true };
             ws.send(
               JSON.stringify({
                 header: { name: "result-generated" },
-                payload: { output: { sentence: { text: options.transcript ?? "Fun transcript", sentence_end: true } } },
+                payload: { output: { sentence } },
               }),
             );
             ws.send(JSON.stringify({ header: { name: "task-finished" } }));
@@ -433,6 +451,110 @@ describe("Cloud STT protocol adapters (Mock WebSocket providers)", () => {
       payload: { input: {} },
     });
     expect(JSON.stringify(mock.receivedFrames)).not.toMatch(/prompt|hotwords|keywords|corpus/i);
+  });
+
+  it("downsamples canonical PCM16 to 8 kHz without mutating the input", () => {
+    const input = Buffer.alloc(10);
+    [1000, 3000, -2000, -4000, 32767].forEach((sample, index) => {
+      input.writeInt16LE(sample, index * 2);
+    });
+    const output = downsamplePcm16kTo8k(input);
+    expect([...Array(output.length / 2)].map((_, index) => output.readInt16LE(index * 2))).toEqual([
+      2000, -3000, 32767,
+    ]);
+    expect(input.readInt16LE(0)).toBe(1000);
+    expect(() => downsamplePcm16kTo8k(Buffer.from([0]))).toThrow(/16-bit PCM/);
+  });
+
+  it("uses typed 8 kHz run-task metadata and converts binary audio", async () => {
+    const mock = await startMockRealtimeWsServer({ provider: "fun", transcript: "8k Fun transcript" });
+    const res = await transcribeWithCloudStt({
+      preset: "dashscope",
+      baseUrl: mock.wsUrl,
+      model: "fun-asr-flash-8k-realtime",
+      apiKey: "sk-ws-fun-8k-test-5678",
+      bytes: createSilentProbeWav16k(400),
+      mime: "audio/wav",
+    });
+
+    expect(res.text).toBe("8k Fun transcript");
+    const runTask = mock.receivedFrames.find(
+      (frame) => (frame.header as Record<string, unknown> | undefined)?.action === "run-task",
+    )!;
+    expect(runTask).toMatchObject({
+      payload: { model: "fun-asr-flash-8k-realtime", parameters: { format: "pcm", sample_rate: 8_000 } },
+    });
+    expect(mock.receivedBinary[0]?.byteLength).toBe(createSilentProbePcm16k(400).byteLength / 2);
+  });
+
+  it("enables message-model interim results and replaces a sentence before finalizing", async () => {
+    const mock = await startMockRealtimeWsServer({
+      provider: "fun",
+      interimSentence: { sentenceId: 7, text: "可修订草稿" },
+      finalSentence: { sentenceId: 7, text: "最终句子" },
+    });
+    const session = openCloudSttRealtimeSession({
+      preset: "dashscope",
+      baseUrl: mock.wsUrl,
+      model: "qwen-audio-3.1-asr-flash-message",
+      apiKey: "sk-ws-message-test-5678",
+    });
+
+    await session.open();
+    session.pushPcm16k(createSilentProbePcm16k(200));
+    await vi.waitFor(() => expect(session.getLatestText()).toBe("可修订草稿"));
+    const result = await session.commit();
+    expect(result.text).toBe("最终句子");
+    const runTask = mock.receivedFrames.find(
+      (frame) => (frame.header as Record<string, unknown> | undefined)?.action === "run-task",
+    )!;
+    expect(runTask).toMatchObject({
+      payload: {
+        model: "qwen-audio-3.1-asr-flash-message",
+        parameters: { format: "pcm", sample_rate: 16_000, intermediate_result_enabled: true },
+      },
+    });
+  });
+
+  it("cancels a pending run-task and times out without exposing the API key", async () => {
+    const mock = await startMockRealtimeWsServer({ provider: "fun", suppressStart: true });
+    const controller = new AbortController();
+    const session = openCloudSttRealtimeSession({
+      preset: "dashscope",
+      baseUrl: mock.wsUrl,
+      model: "fun-asr-realtime",
+      apiKey: "sk-ws-cancel-secret-5678",
+      signal: controller.signal,
+      timeoutMs: 2_000,
+    });
+    await session.open();
+    session.pushPcm16k(createSilentProbePcm16k(100));
+    const pending = session.commit();
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ code: "aborted" });
+    session.close();
+
+    const timeoutResult = await testCloudSttConnection({
+      preset: "dashscope",
+      baseUrl: mock.wsUrl,
+      model: "fun-asr-realtime",
+      apiKey: "sk-ws-timeout-secret-9999",
+      timeoutMs: 20,
+    });
+    expect(timeoutResult.ok).toBe(false);
+    expect(timeoutResult.code).toBe("cloud_stt_timeout");
+    expect(timeoutResult.message).not.toContain("sk-ws-timeout-secret-9999");
+
+    const unsupported = await testCloudSttConnection({
+      preset: "dashscope",
+      baseUrl: mock.wsUrl,
+      model: "unsupported-dashscope-model",
+      apiKey: "sk-ws-unsupported-secret-9999",
+      timeoutMs: 20,
+    });
+    expect(unsupported.ok).toBe(false);
+    expect(unsupported.code).toBe("cloud_stt_model_unsupported");
+    expect(unsupported.message).not.toContain("sk-ws-unsupported-secret-9999");
   });
 
   it("Volcengine buffers before session.created, updates partial text, and resolves instant completed without waiting closed", async () => {

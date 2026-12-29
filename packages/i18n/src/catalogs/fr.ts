@@ -8532,6 +8532,7 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "voice.cloud.modelNote.runTask16k": "Flux binaire run-task · 16 kHz · sous-titres en direct activés · {regions}",
   "voice.cloud.modelRegion.beijing": "Pékin",
   "voice.cloud.modelRegion.beijingSingapore": "Pékin / Singapour",
+  "voice.cloud.modelRegion.beijingSingaporeFrankfurt": "Pékin / Singapour / Francfort",
   "voice.cloud.model.gptLiveTranscribe": "Latest transcription model",
   "voice.cloud.keyPlaceholder.dashscope": "sk-…",
   "voice.cloud.keyPlaceholder.volcengine": "API key",

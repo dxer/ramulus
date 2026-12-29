@@ -8401,6 +8401,7 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "voice.cloud.modelNote.runTask16k": "Fluxo binário run-task · 16 kHz · legendas ao vivo ativadas · {regions}",
   "voice.cloud.modelRegion.beijing": "Pequim",
   "voice.cloud.modelRegion.beijingSingapore": "Pequim / Singapura",
+  "voice.cloud.modelRegion.beijingSingaporeFrankfurt": "Pequim / Singapura / Frankfurt",
   "voice.cloud.model.gptLiveTranscribe": "Latest transcription model",
   "voice.cloud.keyPlaceholder.dashscope": "sk-…",
   "voice.cloud.keyPlaceholder.volcengine": "API key",

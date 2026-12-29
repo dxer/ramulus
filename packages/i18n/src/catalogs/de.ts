@@ -8489,6 +8489,7 @@ export const de: Record<keyof typeof zhCN, string> = {
   "voice.cloud.modelNote.runTask16k": "Binärstream über run-task · 16 kHz · Live-Untertitel aktiviert · {regions}",
   "voice.cloud.modelRegion.beijing": "Peking",
   "voice.cloud.modelRegion.beijingSingapore": "Peking / Singapur",
+  "voice.cloud.modelRegion.beijingSingaporeFrankfurt": "Peking / Singapur / Frankfurt",
   "voice.cloud.model.gptLiveTranscribe": "Latest transcription model",
   "voice.cloud.keyPlaceholder.dashscope": "sk-…",
   "voice.cloud.keyPlaceholder.volcengine": "API key",

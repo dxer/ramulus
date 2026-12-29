@@ -4,8 +4,7 @@ import {
   type CloudSttPresetId,
   type CloudSttTestRequest,
   type CloudSttTestResult,
-  type DashScopeRealtimeModelDef,
-  type DashScopeRealtimeModelNoteKind,
+  type DashScopeRealtimeModelDefinition,
   getCloudSttPreset,
   getDashScopeRealtimeModel,
   type LocalVoiceStatus,
@@ -76,21 +75,28 @@ function presetName(t: ReturnType<typeof useT>, preset: CloudSttPresetDef) {
   return t(messageKey(PRESET_NAME_KEYS[preset.id]));
 }
 
-const DASHSCOPE_MODEL_NOTE_KEYS: Record<DashScopeRealtimeModelNoteKind, string> = {
-  qwenAsr: "voice.cloud.modelNote.qwenAsr",
-  runTaskAny: "voice.cloud.modelNote.runTaskAny",
-  runTask8k: "voice.cloud.modelNote.runTask8k",
-  runTask16k: "voice.cloud.modelNote.runTask16k",
-};
-
-function dashScopeRegionKey(model: DashScopeRealtimeModelDef): string {
-  return model.regions.length > 1
-    ? "voice.cloud.modelRegion.beijingSingapore"
-    : `voice.cloud.modelRegion.${model.regions[0] ?? model.suggestedRegion}`;
+function dashScopeRegionKey(model: DashScopeRealtimeModelDefinition): string {
+  const regions = new Set(model.regions);
+  if (regions.has("cn-beijing") && regions.has("ap-southeast-1") && regions.has("eu-frankfurt")) {
+    return "voice.cloud.modelRegion.beijingSingaporeFrankfurt";
+  }
+  if (regions.has("cn-beijing") && regions.has("ap-southeast-1")) {
+    return "voice.cloud.modelRegion.beijingSingapore";
+  }
+  if (regions.has("cn-beijing")) return "voice.cloud.modelRegion.beijing";
+  return "voice.cloud.modelRegion.beijing";
 }
 
-function dashScopeModelNote(t: ReturnType<typeof useT>, model: DashScopeRealtimeModelDef): string {
-  return t(messageKey(DASHSCOPE_MODEL_NOTE_KEYS[model.noteKind]), {
+function dashScopeModelNote(t: ReturnType<typeof useT>, model: DashScopeRealtimeModelDefinition): string {
+  const noteKey =
+    model.protocol === "qwen_asr_session"
+      ? "voice.cloud.modelNote.qwenAsr"
+      : model.sampleRate === 8_000
+        ? "voice.cloud.modelNote.runTask8k"
+        : model.intermediateResultEnabled
+          ? "voice.cloud.modelNote.runTask16k"
+          : "voice.cloud.modelNote.runTaskAny";
+  return t(messageKey(noteKey), {
     regions: t(messageKey(dashScopeRegionKey(model))),
   });
 }

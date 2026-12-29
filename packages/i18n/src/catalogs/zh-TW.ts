@@ -7917,6 +7917,7 @@ export const zhTW: Record<keyof typeof zhCN, string> = {
   "voice.cloud.modelNote.runTask16k": "run-task 二進位串流 · 16 kHz · 已開啟即時字幕 · {regions}",
   "voice.cloud.modelRegion.beijing": "北京",
   "voice.cloud.modelRegion.beijingSingapore": "北京 / 新加坡",
+  "voice.cloud.modelRegion.beijingSingaporeFrankfurt": "北京 / 新加坡 / 法蘭克福",
   "voice.cloud.model.gptLiveTranscribe": "新一代轉寫模型",
   "voice.cloud.keyPlaceholder.dashscope": "sk-…",
   "voice.cloud.keyPlaceholder.volcengine": "API Key",

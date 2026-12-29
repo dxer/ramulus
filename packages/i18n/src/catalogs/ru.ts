@@ -8231,6 +8231,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
     "Бинарный поток run-task · 16 кГц · субтитры в реальном времени включены · {regions}",
   "voice.cloud.modelRegion.beijing": "Пекин",
   "voice.cloud.modelRegion.beijingSingapore": "Пекин / Сингапур",
+  "voice.cloud.modelRegion.beijingSingaporeFrankfurt": "Пекин / Сингапур / Франкфурт",
   "voice.cloud.model.gptLiveTranscribe": "Latest transcription model",
   "voice.cloud.keyPlaceholder.dashscope": "sk-…",
   "voice.cloud.keyPlaceholder.volcengine": "API key",

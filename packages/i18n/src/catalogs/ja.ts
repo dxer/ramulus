@@ -8302,6 +8302,7 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "voice.cloud.modelNote.runTask16k": "run-task バイナリストリーム · 16 kHz · ライブ字幕を有効化 · {regions}",
   "voice.cloud.modelRegion.beijing": "北京",
   "voice.cloud.modelRegion.beijingSingapore": "北京 / シンガポール",
+  "voice.cloud.modelRegion.beijingSingaporeFrankfurt": "北京 / シンガポール / フランクフルト",
   "voice.cloud.model.gptLiveTranscribe": "Latest transcription model",
   "voice.cloud.keyPlaceholder.dashscope": "sk-…",
   "voice.cloud.keyPlaceholder.volcengine": "API key",
