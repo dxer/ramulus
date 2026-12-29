@@ -747,7 +747,7 @@ describe("Cloud STT protocol adapters (Mock WebSocket providers)", () => {
         audio: {
           input: {
             format: { type: "pcm", rate: 16_000 },
-            transcription: { model: "seed-asr-realtime-2.5-261225" },
+            transcription: { model: "seed-asr-realtime-2.5-261225", delay: "low" },
             turn_detection: null,
           },
         },
@@ -806,7 +806,7 @@ describe("Cloud STT protocol adapters (Mock WebSocket providers)", () => {
       const createFrame = mockWs.receivedFrames.find((frame) => frame.type === "session.create")!;
       expect(createFrame).toMatchObject({
         session: {
-          audio: { input: { transcription: { model } } },
+          audio: { input: { transcription: { model, delay: "low" } } },
         },
       });
       if (extension) expect(createFrame).toMatchObject({ extension });

@@ -741,7 +741,10 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
           audio: {
             input: {
               format: { type: "pcm", rate: 16_000 },
-              transcription: { model: this.model },
+              // Volcengine defaults to the high-latency transcription mode when
+              // delay is omitted. Realtime dictation needs the low-latency mode
+              // so partial transcripts are emitted while the user is speaking.
+              transcription: { model: this.model, delay: "low" },
               turn_detection: null,
             },
           },

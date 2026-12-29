@@ -1575,7 +1575,13 @@ export class LocalVoiceManager {
           language,
           now: this.#now,
         });
-        await session.open();
+        // The browser sends audio in short, sequential preview requests. Do not
+        // make the first request wait for the provider's WebSocket handshake or
+        // every later chunk will queue behind it with no interim text visible.
+        // CloudRealtimeSession buffers PCM until the provider is ready, while a
+        // final-only first request still has to await the handshake before commit.
+        if (chunk.final) await session.open();
+        else void session.open().catch(() => {});
       } else {
         session = this.#cloudRealtimeSessions.get(key);
         if (!session) throw new VoiceError(409, "preview_expired", "Preview session unavailable");

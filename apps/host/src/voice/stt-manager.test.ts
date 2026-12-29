@@ -51,34 +51,38 @@ function fakeCloudSession(text = "") {
   } satisfies CloudSttRealtimeSession;
 }
 
-async function startMockCloudPreviewServer() {
+async function startMockCloudPreviewServer(options: { upgradeDelayMs?: number } = {}) {
   const frames: Array<Record<string, unknown>> = [];
   const sockets = new Set<import("ws").WebSocket>();
   const server = createServer();
   const wss = new WebSocketServer({ noServer: true });
   let closedSockets = 0;
   server.on("upgrade", (request, socket, head) => {
-    wss.handleUpgrade(request, socket, head, (ws) => {
-      sockets.add(ws);
-      ws.on("close", () => {
-        sockets.delete(ws);
-        closedSockets += 1;
+    const handleUpgrade = () =>
+      wss.handleUpgrade(request, socket, head, (ws) => {
+        sockets.add(ws);
+        ws.on("close", () => {
+          sockets.delete(ws);
+          closedSockets += 1;
+        });
+        ws.on("message", (raw) => {
+          const message = JSON.parse(raw.toString("utf8")) as Record<string, unknown>;
+          frames.push(message);
+          if (message.type === "input_audio_buffer.append") {
+            ws.send(JSON.stringify({ type: "conversation.item.input_audio_transcription.delta", delta: "ramulas " }));
+          } else if (message.type === "input_audio_buffer.commit") {
+            ws.send(
+              JSON.stringify({
+                type: "conversation.item.input_audio_transcription.completed",
+                transcript: "final ramulas",
+              }),
+            );
+          }
+        });
       });
-      ws.on("message", (raw) => {
-        const message = JSON.parse(raw.toString("utf8")) as Record<string, unknown>;
-        frames.push(message);
-        if (message.type === "input_audio_buffer.append") {
-          ws.send(JSON.stringify({ type: "conversation.item.input_audio_transcription.delta", delta: "ramulas " }));
-        } else if (message.type === "input_audio_buffer.commit") {
-          ws.send(
-            JSON.stringify({
-              type: "conversation.item.input_audio_transcription.completed",
-              transcript: "final ramulas",
-            }),
-          );
-        }
-      });
-    });
+    const delay = Math.max(0, options.upgradeDelayMs ?? 0);
+    if (delay > 0) setTimeout(handleUpgrade, delay);
+    else handleUpgrade();
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = (server.address() as AddressInfo).port;
@@ -733,6 +737,52 @@ describe("CloudRealtimeSessionStore and Host Cloud preview", () => {
     }
   });
 
+  it("returns the first preview while the upstream WebSocket handshake is pending", async () => {
+    const mock = await startMockCloudPreviewServer({ upgradeDelayMs: 400 });
+    const dir = mkdtempSync(join(tmpdir(), "ramulus-cloud-preview-handshake-"));
+    const db = openDb(join(dir, "host.db"));
+    const repo = new Repo(db, () => ({ unavailable: null, git: null, branch: null, primary: true, worktree: false }));
+    const vault = new SecretVault(dir, "host-preview-handshake", repo, {
+      ...process.env,
+      RAMULUS_VAULT_KEYCHAIN: "off",
+    });
+    const manager = new LocalVoiceManager({ repo, vault, modelsDir: join(dir, "models"), autoInstallRuntime: false });
+    const session = crypto.randomUUID();
+    const signal = new AbortController().signal;
+    try {
+      manager.updateConfig({
+        sttProvider: "cloud_api",
+        cloudStt: {
+          preset: "openai",
+          fallbackToLocal: false,
+          presets: { openai: { baseUrl: mock.baseUrl, model: "gpt-live-transcribe" } },
+        },
+        cloudSttApiKey: "sk-proj-preview-handshake-1234",
+      });
+
+      const first = manager.previewDictation(
+        "owner-handshake",
+        { session, index: 0, final: false, pcm: Buffer.alloc(32).toString("base64") },
+        signal,
+      );
+      const settledBeforeHandshake = await Promise.race([
+        first.then(() => true),
+        new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 100)),
+      ]);
+      expect(settledBeforeHandshake).toBe(true);
+      await expect(first).resolves.toBe("");
+      await vi.waitFor(() =>
+        expect(mock.frames.some((frame) => frame.type === "input_audio_buffer.append")).toBe(true),
+      );
+    } finally {
+      await manager.close();
+      vault.close();
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+      await mock.close();
+    }
+  });
+
   it("removes an in-flight Cloud session when the preview request aborts", async () => {
     const mock = await startMockCloudPreviewServer();
     const dir = mkdtempSync(join(tmpdir(), "ramulus-cloud-preview-abort-"));
@@ -756,6 +806,9 @@ describe("CloudRealtimeSessionStore and Host Cloud preview", () => {
         "owner-a",
         { session, index: 0, final: false, pcm: Buffer.alloc(32).toString("base64") },
         controller.signal,
+      );
+      await vi.waitFor(() =>
+        expect(mock.frames.some((frame) => frame.type === "input_audio_buffer.append")).toBe(true),
       );
 
       const pending = manager.previewDictation(
