@@ -880,6 +880,10 @@ test("CI, standalone Nightly, cross-platform runtime, alert, Dependabot, and Cod
   assert.match(platform, /pnpm install --frozen-lockfile --ignore-scripts/);
   assert.match(platform, /node scripts\/ci\/smoke-platform\.mjs/);
   assert.match(platform, /src\/storage\/migrations\.test\.ts/);
+  assert.match(
+    platform,
+    /Run Host SQLite migration and startup tests on macOS\s+run: [^\n]*src\/main\.test\.ts --maxWorkers=1\b/,
+  );
   assert.match(nightly, /--filter @ramulus\/web --filter @ramulus\/desktop --parallel build/);
   assert.match(nightly, /desktop-clients\.mjs stage-check/);
   assert.match(nightly, /name: regression-clients/);
