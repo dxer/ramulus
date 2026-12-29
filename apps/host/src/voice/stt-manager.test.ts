@@ -750,11 +750,33 @@ describe("CloudRealtimeSessionStore and Host Cloud preview", () => {
         apiKey: "test-key",
       });
       now = 61_002;
-      expect(store.get(CloudRealtimeSessionStore.key("owner-e", "session-e"))).toBeUndefined();
+      expect(() =>
+        store.acceptChunk(CloudRealtimeSessionStore.key("owner-e", "session-e"), { index: 1, final: true }, 0),
+      ).toThrowError("Preview session unavailable");
     } finally {
       store.close();
     }
     expect(store.size).toBe(0);
+  });
+
+  it("bounds cumulative preview bytes and reserves a final chunk until its commit settles", () => {
+    const store = new CloudRealtimeSessionStore({ createSession: () => fakeCloudSession() });
+    const options = { preset: "openai" as const, baseUrl: "ws://example.test", model: "test", apiKey: "test" };
+    try {
+      const key = CloudRealtimeSessionStore.key("owner", "recording");
+      const session = store.open(key, options);
+      expect(store.acceptChunk(key, { index: 0, final: false }, 25 * 1024 * 1024)).toBe(session);
+      expect(() => store.acceptChunk(key, { index: 1, final: true }, 2)).toThrowError(/25 MB/);
+      expect(session.close).toHaveBeenCalledOnce();
+      expect(store.size).toBe(0);
+
+      const next = store.open(key, options);
+      expect(store.acceptChunk(key, { index: 0, final: true }, 32)).toBe(next);
+      expect(() => store.acceptChunk(key, { index: 1, final: false }, 32)).toThrowError(/next preview/);
+      expect(next.close).not.toHaveBeenCalled();
+    } finally {
+      store.close();
+    }
   });
 
   it("keeps one Cloud session per owner/session, normalizes interim and final text, and closes after commit", async () => {
@@ -806,6 +828,11 @@ describe("CloudRealtimeSessionStore and Host Cloud preview", () => {
         ),
       ).rejects.toMatchObject({ code: "preview_expired" });
 
+      for (const index of [0, 1, 3]) {
+        await expect(
+          manager.previewDictation("owner-a", { session, index, final: true, pcm: "" }, signal),
+        ).rejects.toMatchObject({ code: "preview_sequence" });
+      }
       const final = await manager.previewDictation(
         "owner-a",
         { session, index: 2, final: true, pcm: Buffer.alloc(32).toString("base64") },

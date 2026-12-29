@@ -716,6 +716,14 @@ describe("Wave 5 Host Backend", () => {
     expect(statusV5Json.cloudStt?.apiKeyHint).toBe("pk-…8899");
     expect(statusV5Json.cloudStt?.effectiveBaseUrl).toBe(cloud.baseUrl);
 
+    // Malformed input must never start a probe using stored credentials.
+    const invalid = await fetch(h.origin + VoiceRoutes.testCloudStt, {
+      method: "POST",
+      headers: v5Headers,
+      body: "{",
+    });
+    expect(invalid.status).toBe(400);
+
     // Operator testCloudStt succeeds with no-store.
     const testRes = await fetch(h.origin + VoiceRoutes.testCloudStt, {
       method: "POST",

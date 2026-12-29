@@ -10471,7 +10471,7 @@ export function createApp(
     c.header("cache-control", "no-store");
     const denied = requireVoiceAdmin(c);
     if (denied) return denied;
-    const parsed = CloudSttTestRequest.safeParse(await c.req.json().catch(() => ({})));
+    const parsed = CloudSttTestRequest.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return fail(c, 400, "invalid", formatZodIssue(parsed.error, "Invalid cloud STT test request"));
     const result = await host.voice.testCloudStt(parsed.data, c.req.raw.signal);
     return c.json(result);

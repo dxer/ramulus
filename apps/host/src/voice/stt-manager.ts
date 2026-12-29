@@ -345,6 +345,8 @@ export interface CloudRealtimeSessionStoreOptions {
 interface CloudRealtimeSessionEntry {
   readonly session: CloudSttRealtimeSession;
   lastUsedAt: number;
+  nextIndex: number | null;
+  bytes: number;
 }
 
 /**
@@ -376,14 +378,23 @@ export class CloudRealtimeSessionStore {
     return this.#entries.size;
   }
 
-  get(key: string): CloudSttRealtimeSession | undefined {
+  // Reserve the index before waiting for the upstream handshake or commit.
+  acceptChunk(key: string, chunk: Pick<DictationChunk, "index" | "final">, bytes: number): CloudSttRealtimeSession {
     const entry = this.#entries.get(key);
-    if (!entry) return undefined;
     const now = this.#now();
-    if (now - entry.lastUsedAt >= this.#idleTtlMs) {
-      this.remove(key, entry.session);
-      return undefined;
+    if (!entry || now - entry.lastUsedAt >= this.#idleTtlMs) {
+      if (entry) this.remove(key, entry.session);
+      throw new VoiceError(409, "preview_expired", "Preview session unavailable");
     }
+    if (chunk.index !== entry.nextIndex) {
+      throw new VoiceError(409, "preview_sequence", "Expected the next preview audio chunk.");
+    }
+    if (entry.bytes + bytes > MAX_AUDIO_BYTES) {
+      this.remove(key, entry.session);
+      throw new VoiceError(413, "audio_too_large", "Audio payload exceeds the 25 MB limit");
+    }
+    entry.bytes += bytes;
+    entry.nextIndex = chunk.final ? null : chunk.index + 1;
     entry.lastUsedAt = now;
     return entry.session;
   }
@@ -393,7 +404,6 @@ export class CloudRealtimeSessionStore {
     if (existing) {
       const now = this.#now();
       if (now - existing.lastUsedAt < this.#idleTtlMs) {
-        existing.lastUsedAt = now;
         return existing.session;
       }
       this.remove(key, existing.session);
@@ -407,7 +417,7 @@ export class CloudRealtimeSessionStore {
       );
     }
     const session = this.#createSession(options);
-    this.#entries.set(key, { session, lastUsedAt: this.#now() });
+    this.#entries.set(key, { session, lastUsedAt: this.#now(), nextIndex: 0, bytes: 0 });
     return session;
   }
 
@@ -1628,8 +1638,6 @@ export class LocalVoiceManager {
     config: VoiceConfig,
   ): Promise<string> {
     const key = CloudRealtimeSessionStore.key(owner, chunk.session);
-    const resolved = this.#resolveCloudSttSettings(config);
-    const language = (config.language ?? "auto").trim();
     let session: CloudSttRealtimeSession | undefined;
     const onAbort = () => {
       if (session) this.#cloudRealtimeSessions.remove(key, session);
@@ -1641,15 +1649,20 @@ export class LocalVoiceManager {
     signal.addEventListener("abort", onAbort, { once: true });
     try {
       if (chunk.index === 0) {
-        session = this.#cloudRealtimeSessions.open(key, {
+        const resolved = this.#resolveCloudSttSettings(config);
+        this.#cloudRealtimeSessions.open(key, {
           preset: resolved.preset,
           baseUrl: resolved.baseUrl,
           model: resolved.model,
           apiKey: resolved.apiKey,
           appId: resolved.appId || null,
-          language,
+          language: (config.language ?? "auto").trim(),
           now: this.#now,
         });
+      }
+      const pcm = Buffer.from(chunk.pcm, "base64");
+      session = this.#cloudRealtimeSessions.acceptChunk(key, chunk, pcm.byteLength);
+      if (chunk.index === 0) {
         // The browser sends audio in short, sequential preview requests. Do not
         // make the first request wait for the provider's WebSocket handshake or
         // every later chunk will queue behind it with no interim text visible.
@@ -1657,13 +1670,10 @@ export class LocalVoiceManager {
         // final-only first request still has to await the handshake before commit.
         if (chunk.final) await session.open();
         else void session.open().catch(() => {});
-      } else {
-        session = this.#cloudRealtimeSessions.get(key);
-        if (!session) throw new VoiceError(409, "preview_expired", "Preview session unavailable");
       }
 
       if (signal.aborted) throw new VoiceError(409, "aborted", "Cloud STT request was aborted.");
-      session.pushPcm16k(Buffer.from(chunk.pcm, "base64"));
+      session.pushPcm16k(pcm);
       if (!chunk.final) return this.#normalizeDictation(session.getLatestText(), config.terms);
 
       const result = await session.commit();
