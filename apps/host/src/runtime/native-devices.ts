@@ -2,7 +2,11 @@ import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import type { NativeDevice, NativeDeviceAction, NativeInventory, NativeRead, NativeResult } from "@ramulus/core";
-import { androidInventory, controlAndroidDevice, readAndroidDevice } from "./android-devices.ts";
+import { androidCapabilities, androidInventory, controlAndroidDevice, readAndroidDevice } from "./android-devices.ts";
+import { manageApp, simulatorApps } from "./device-apps.ts";
+import { DeviceContacts } from "./device-contacts.ts";
+import { DevicePreviews } from "./device-preview.ts";
+import { DeviceVideos } from "./device-video.ts";
 import { nativeBinary, nativeRun } from "./native-tools.ts";
 import { sendSimulatorInput, simulatorInput, verifyAxe } from "./simulator-input.ts";
 import { readSimulatorFrame, SimulatorSessions } from "./simulator-session.ts";
@@ -63,7 +67,12 @@ export async function inventory(env: Env, instance: string, signal?: AbortSignal
     const input = await simulatorInput(env);
     for (const device of ios) if (device.state === "ready") device.simulatorInput = input;
   }
-  return { instance, devices: [...running, ...(ios ?? []), ...saved], issues };
+  return {
+    instance,
+    ...(await androidCapabilities(env, android)),
+    devices: [...running, ...(ios ?? []), ...saved],
+    issues,
+  };
 }
 
 // A screen poll needs the exact booted iOS UDID, not a full enumeration every
@@ -71,6 +80,9 @@ export async function inventory(env: Env, instance: string, signal?: AbortSignal
 // requires that UDID to be live. Input and logs always re-resolve the target.
 export class SimulatorScreens {
   readonly sessions = new SimulatorSessions();
+  readonly previews = new DevicePreviews();
+  readonly videos = new DeviceVideos();
+  readonly contacts = new DeviceContacts();
   private set?: string | undefined;
   private developer?: string | undefined;
   private expires = 0;
@@ -102,9 +114,15 @@ export class SimulatorScreens {
   }
 }
 
-export async function readDevice(env: Env, input: NativeRead, signal?: AbortSignal, screens?: SimulatorScreens) {
+export async function readDevice(
+  env: Env,
+  input: Exclude<NativeRead, { kind: "preview" | "video" }>,
+  signal?: AbortSignal,
+  screens?: SimulatorScreens,
+) {
   if (input.id.startsWith("android:")) return readAndroidDevice(env, input, signal);
   if (process.platform !== "darwin" || !input.id.startsWith("sim:")) throw new Error("unavailable");
+  if (input.kind !== "apps" && input.kind !== "logs" && input.kind !== "screen") throw new Error("unavailable");
   let device = input.kind === "screen" ? screens?.find(env, input.id) : undefined;
   if (!device) {
     const list = await iosList(env, signal);
@@ -113,6 +131,14 @@ export async function readDevice(env: Env, input: NativeRead, signal?: AbortSign
     if (!device) throw new Error("unavailable");
   }
   const udid = device.id.slice(4);
+  if (input.kind === "apps") {
+    return simulatorApps(
+      env,
+      (args) => nativeRun(env, xcrun, simArgs(env, ...args), { signal, limit: 4 * 1024 * 1024, timeout: 12000 }),
+      udid,
+      signal,
+    );
+  }
   // Xcode releases differ on "-" and /dev/stdout. Never write to cwd.
   if (input.kind === "screen") {
     const dir = await mkdtemp(join(tmpdir(), "ramulus-sim-"));
@@ -168,10 +194,18 @@ export async function readDevice(env: Env, input: NativeRead, signal?: AbortSign
 }
 
 export async function controlDevice(env: Env, input: NativeDeviceAction, screens?: SimulatorScreens): Promise<State> {
-  if (input.id.startsWith("android:") || input.id.startsWith("avd:")) return controlAndroidDevice(env, input);
+  if (input.id.startsWith("android:") || input.id.startsWith("avd:")) return controlAndroidDevice(env, input, screens);
   if (process.platform !== "darwin" || !input.id.startsWith("sim:")) return "unavailable";
   const udid = input.id.slice(4);
-  if (input.kind !== "start" && input.kind !== "stop") {
+  if (input.kind === "button" || input.kind === "contact" || input.kind === "snapshot" || input.kind === "coldBoot")
+    return "unavailable";
+  if (
+    input.kind !== "start" &&
+    input.kind !== "stop" &&
+    input.kind !== "restart" &&
+    input.kind !== "erase" &&
+    input.kind !== "app"
+  ) {
     const binary = nativeBinary("axe", env);
     if (!binary || !uuid.test(udid)) return "unavailable";
     const exe = await verifyAxe(env, binary.file, "use").catch(() => null);
@@ -189,12 +223,26 @@ export async function controlDevice(env: Env, input: NativeDeviceAction, screens
   }
   const device = (await iosList(env).catch(() => [])).find((d) => d.id === input.id);
   if (!device) return "unavailable";
-  if (input.kind === "start" && device.state === "stopped") {
-    await nativeRun(env, xcrun, simArgs(env, "bootstatus", udid, "-b"), { timeout: 180000 });
-  } else if (input.kind === "stop" && device.state === "ready") {
+  if (input.kind === "app") {
+    if (device.state !== "ready") return "unavailable";
+    return manageApp(
+      env,
+      (args) => nativeRun(env, xcrun, simArgs(env, ...args), { timeout: 20000, limit: 4 * 1024 * 1024 }),
+      input,
+      udid,
+    );
+  }
+  if (input.kind === "erase" && device.state === "stopped" && device.name === input.confirmName) {
+    await nativeRun(env, xcrun, simArgs(env, "erase", udid), { timeout: 120000 });
+    return "ok";
+  }
+  if ((input.kind === "stop" || input.kind === "restart") && device.state === "ready") {
     screens?.sessions.stop(udid);
     await nativeRun(env, xcrun, simArgs(env, "shutdown", udid), { timeout: 30000 });
-  } else return "unavailable";
-  const expected = input.kind === "start" ? "ready" : "stopped";
+  } else if (input.kind !== "start" || device.state !== "stopped") return "unavailable";
+  if (input.kind !== "stop") {
+    await nativeRun(env, xcrun, simArgs(env, "bootstatus", udid, "-b"), { timeout: 180000 });
+  }
+  const expected = input.kind === "stop" ? "stopped" : "ready";
   return (await iosList(env)).some((d) => d.id === device.id && d.state === expected) ? "ok" : "unknown";
 }

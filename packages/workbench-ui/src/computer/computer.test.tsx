@@ -1267,6 +1267,33 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
     expect(reads).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps Live guide available and updates the annotation hint when the driver recovers", async () => {
+    let liveAnnotations = false;
+    let viewerAnnotations = false;
+    render(
+      <TestHarness
+        customizeClient={({ computer }) => {
+          const status = computer.status.bind(computer);
+          computer.status = async (...args) => {
+            const current = await status(...args);
+            return { ...current, capabilities: { ...current.capabilities, liveAnnotations, viewerAnnotations } };
+          };
+        }}
+      >
+        <ComputerWizard close={vi.fn()} liveSubMode="guide" />
+      </TestHarness>,
+    );
+    await screen.findByText(testI18n.t("computer.wizard.liveGuideWithoutAnnotations"));
+    expect(screen.getByRole("radio", { name: /Ramulus Preview/ })).toBeTruthy();
+    viewerAnnotations = true;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await screen.findByText(testI18n.t("computer.wizard.liveGuideInViewer"));
+    liveAnnotations = true;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await screen.findByText(testI18n.t("computer.wizard.liveGuideHint"));
+    expect(screen.queryByText(testI18n.t("computer.wizard.liveGuideWithoutAnnotations"))).toBeNull();
+  });
+
   it("offers a localized retry on a failed status check without sharing on recovery", async () => {
     const opened = vi.fn();
     render(
@@ -1976,6 +2003,90 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: /Continue/i })).toBeTruthy());
   });
 
+  it.each(["disabled", "no-display"] as const)(
+    "ComputerWizard explains %s and only checks status until the Host is ready",
+    async (startupBlocker) => {
+      const refreshComputerRuntime = vi.fn(async () => true);
+      const reconnect = vi.fn();
+      const status = vi.fn();
+      const { container } = render(
+        <TestHarness
+          platformOverrides={{ kind: "desktop", refreshComputerRuntime }}
+          customizeClient={({ computer }) => {
+            const ready = computer.status();
+            status.mockImplementationOnce(async () => ({
+              ...(await ready),
+              platform: "linux",
+              ready: false,
+              connected: false,
+              status: "unavailable",
+              startupBlocker,
+            }));
+            status.mockReturnValue(ready);
+            Object.assign(computer, { status, reconnect });
+          }}
+        >
+          <ComputerWizard close={vi.fn()} initialStep="perms" hostKey="local" />
+        </TestHarness>,
+      );
+      await screen.findByText(startupBlocker === "disabled" ? /automatic startup is off/i : /no desktop session/i);
+      expect(container.querySelector(".comp-perm-card")).toBeNull();
+      expect(screen.queryByText(/^Permissions$/)).toBeNull();
+      expect(screen.queryByText(/Ramulus Computer service is not connected yet/i)).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: /Recheck/i }));
+      await screen.findByText(/Ramulus Preview/i);
+      expect(status).toHaveBeenLastCalledWith(expect.anything(), { fresh: true });
+      expect(reconnect).not.toHaveBeenCalled();
+      expect(refreshComputerRuntime).not.toHaveBeenCalled();
+    },
+  );
+
+  it("ComputerWizard waits for a slow Linux launch without cancelling its own check", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    let reads = 0;
+    let finish!: () => void;
+    const slow = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    try {
+      const { container } = render(
+        <TestHarness
+          customizeClient={({ computer }) => {
+            const read = computer.status.bind(computer);
+            computer.status = async (...args) => {
+              const call = ++reads;
+              const ready = await read(...args);
+              if (call === 1)
+                return {
+                  ...ready,
+                  platform: "linux",
+                  status: "unavailable",
+                  connected: false,
+                  ready: false,
+                  starting: true,
+                };
+              await slow;
+              return ready;
+            };
+          }}
+        >
+          <ComputerWizard close={vi.fn()} initialStep="perms" />
+        </TestHarness>,
+      );
+      await screen.findByText(testI18n.t("computer.dest.serviceStartingBody"));
+      expect(container.querySelector(".comp-perm-card")).toBeNull();
+      await act(async () => vi.advanceTimersByTimeAsync(3200));
+      expect(reads).toBe(2);
+      await act(async () => finish());
+      await screen.findByRole("radio", { name: /Ramulus Preview/ });
+      await act(async () => vi.advanceTimersByTimeAsync(3200));
+      expect(reads).toBe(2);
+    } finally {
+      finish();
+      vi.useRealTimers();
+    }
+  });
+
   it("ComputerWizard avoids marking permissions missing when daemon is unavailable", async () => {
     const close = vi.fn();
     const { container } = render(
@@ -2170,6 +2281,30 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
     expect(screen.queryByText("Restore performance defaults")).toBeNull();
   });
 
+  it("closes the stopped Workbench tab and returns to the previous tab without ending the session", async () => {
+    let api!: ShellApi;
+    render(
+      <TestHarness
+        onReady={(shell) => {
+          api = shell;
+        }}
+      >
+        <ComputerTabView sessionId="cs-fx-1" />
+      </TestHarness>,
+    );
+    const stop = await screen.findByRole("button", { name: /Emergency Stop/i });
+    act(() => {
+      api.openTab("agent:a-scroll");
+      api.openTab("computer:cs-fx-1");
+    });
+    expect(api.activeKey()).toBe("computer:cs-fx-1");
+    fireEvent.click(stop);
+    await waitFor(() => expect(api.activeKey()).toBe("agent:a-scroll"));
+    expect(api.host.getState().computerSessions).toContainEqual(
+      expect.objectContaining({ id: "cs-fx-1", state: "stopped" }),
+    );
+  });
+
   it("keeps takeover and emergency stop visible while display settings live in the controls menu", async () => {
     const { container } = render(
       <TestHarness>
@@ -2226,7 +2361,12 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
 
     const stopBtn = screen.getByRole("button", { name: /Emergency Stop/i });
     fireEvent.click(stopBtn);
-    await waitFor(() => expect(container.querySelector(".comp-banner.is-stopped")).toBeTruthy());
+    const stopped = within(await screen.findByRole("alert"));
+    await waitFor(() =>
+      expect(stopped.getByRole<HTMLButtonElement>("button", { name: "Resume session" }).disabled).toBe(false),
+    );
+    expect(stopped.getByRole("button", { name: "End session" })).toBeTruthy();
+    expect(container.querySelector(".comp-l1-bar, .comp-canvas-stage")).toBeNull();
   });
 
   it("keeps audio available without offering an ineffective fullscreen toggle in phone landscape", async () => {
@@ -2696,6 +2836,233 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
       expect.objectContaining({ preferDirectFrames: true }),
     );
   });
+
+  it("reopens a resized window once when media advances ahead of the Host projection", async () => {
+    type Computer = ReturnType<typeof createFixtureClient>["computer"];
+    const streams: Parameters<Computer["connectStream"]>[1][] = [];
+    const close = vi.fn();
+    let computer!: Computer;
+    function WindowViewer() {
+      const [id, setId] = useState("");
+      useEffect(() => {
+        void computer.openSession("win:101").then((session) => setId(session.id));
+      }, []);
+      return id ? <ComputerTabView sessionId={id} /> : null;
+    }
+    render(
+      <TestHarness
+        customizeClient={(client) => {
+          computer = client.computer;
+          vi.spyOn(computer, "connectStream").mockImplementation((_id, callbacks) => {
+            streams.push(callbacks);
+            return {
+              transport: "local_ws",
+              sendControl: vi.fn(async () => {}),
+              sendPose: vi.fn(),
+              reconfigure: vi.fn(async () => {}),
+              requestIdr: vi.fn(async () => {}),
+              close,
+            };
+          });
+        }}
+      >
+        <WindowViewer />
+      </TestHarness>,
+    );
+    await waitFor(() => expect(streams).toHaveLength(1));
+    act(() => {
+      streams[0]!.onGeometryEpoch?.(1);
+      streams[0]!.onGeometryEpoch?.(2);
+      streams[0]!.onGeometryEpoch?.(3);
+    });
+    await waitFor(() => expect(streams).toHaveLength(2));
+    act(() => {
+      streams[0]!.onGeometryEpoch?.(4);
+      streams[1]!.onGeometryEpoch?.(2);
+      streams[1]!.onGeometryEpoch?.(1);
+      streams[1]!.onGeometryEpoch?.(2);
+    });
+    expect(streams).toHaveLength(2);
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it.each(["surviving", "replacement"])(
+    "waits for updated window geometry and a frame on the %s WebRTC track after a stale click",
+    async (scenario) => {
+      const replace = scenario === "replacement";
+      type Computer = ReturnType<typeof createFixtureClient>["computer"];
+      let computer!: Computer;
+      let api!: ShellApi;
+      let id = "";
+      const subscriptions: Parameters<Computer["connectStream"]>[1][] = [];
+      const inputs: Extract<ComputerControlEnvelope, { type: "input" }>[] = [];
+      let reject!: (error: Error) => void;
+      const requestIdr = vi.fn(async () => {});
+      const drawImage = vi.fn();
+      vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+        drawImage,
+      } as unknown as CanvasRenderingContext2D);
+      function WindowSession() {
+        const [sessionId, setSessionId] = useState("");
+        useEffect(() => {
+          void computer.openSession("win:101").then(async (session) => {
+            id = session.id;
+            await computer.takeControl(id);
+            setSessionId(id);
+          });
+        }, []);
+        return sessionId ? <ComputerTabView sessionId={sessionId} /> : null;
+      }
+      const { container } = render(
+        <TestHarness
+          onReady={(next) => {
+            api = next;
+          }}
+          customizeClient={(client) => {
+            computer = client.computer;
+            const observe = client.observe.bind(client);
+            client.observe = async function* (...args) {
+              for await (const event of observe(...args)) {
+                if ("type" in event && event.type === "computer.session.upserted" && event.session.name === "resized") {
+                  event.session.target.geometryEpoch = 2;
+                  event.session.target.bounds.height = 720;
+                }
+                yield event;
+              }
+            };
+            vi.spyOn(computer, "connectStream").mockImplementation((_id, callbacks) => {
+              subscriptions.push(callbacks);
+              return {
+                transport: "webrtc",
+                async sendControl(message) {
+                  if (message.type !== "input") return;
+                  inputs.push(message);
+                  if (inputs.length === 1)
+                    await new Promise<void>((_, fail) => {
+                      reject = fail;
+                    });
+                },
+                sendPose: vi.fn(),
+                reconfigure: vi.fn(async () => {}),
+                requestIdr,
+                close: vi.fn(),
+              };
+            });
+          }}
+        >
+          <WindowSession />
+        </TestHarness>,
+      );
+      await waitFor(() => expect(subscriptions).toHaveLength(1));
+      const stream = subscriptions[0]!;
+      const video = container.querySelector("video")!;
+      const frames: VideoFrameRequestCallback[] = [];
+      let height = 800;
+      Object.defineProperties(video, {
+        srcObject: { value: null, writable: true },
+        play: { value: () => Promise.resolve() },
+        requestVideoFrameCallback: { value: (cb: VideoFrameRequestCallback) => frames.push(cb) },
+        cancelVideoFrameCallback: { value: vi.fn() },
+        readyState: { value: 4 },
+        videoWidth: { value: 1280 },
+        videoHeight: { get: () => height },
+      });
+      const original = { kind: "video", readyState: "live" } as MediaStreamTrack;
+      const originalStream = {} as MediaStream;
+      const replacementStream = {} as MediaStream;
+      const present = (callback: VideoFrameRequestCallback) => act(() => callback(0, {} as VideoFrameCallbackMetadata));
+      act(() => {
+        stream.onTransportChange?.("webrtc");
+        stream.onTrack?.(original, originalStream);
+      });
+      present(frames[0]!);
+      const surface = container.querySelector<HTMLElement>(".comp-gesture-surface")!;
+      vi.spyOn(surface, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 640, 400));
+      const interactive = () => surface.classList.contains("is-interactive");
+      const click = () => {
+        const point = { pointerType: "mouse", pointerId: 1, button: 0, clientX: 320, clientY: 200 };
+        fireEvent.pointerDown(surface, point);
+        fireEvent.pointerUp(surface, point);
+      };
+      await waitFor(() => expect(interactive()).toBe(true));
+      click();
+      expect(inputs[0]?.action).toMatchObject({ kind: "click", geometryEpoch: 1 });
+      const updated = await computer.getSession(id);
+      updated.target.geometryEpoch = 2;
+      updated.target.bounds.height = 720;
+      const read = vi.spyOn(computer, "getSession").mockResolvedValue(updated);
+      if (!replace) {
+        // The Host can publish the resize before the old action's result arrives.
+        await act(async () => {
+          await computer.updateSession!(id, { name: "resized" });
+        });
+        await waitFor(() =>
+          expect(api.host.getState().computerSessions?.find((s) => s.id === id)?.target.geometryEpoch).toBe(2),
+        );
+      }
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      vi.stubGlobal(
+        "Image",
+        class {
+          naturalWidth = 1280;
+          naturalHeight = 720;
+          onload?: () => void;
+          set src(_value: string) {
+            this.onload?.();
+          }
+        },
+      );
+      const preview = {
+        sessionId: id,
+        targetId: "win:101",
+        geometryEpoch: 2,
+        revision: 1,
+        appName: null,
+        screenshotMime: "image/jpeg",
+        screenshotBase64: "AA==",
+      };
+      const inspect = vi.spyOn(computer, "inspect").mockResolvedValue(preview);
+      if (replace) inspect.mockResolvedValueOnce({ ...preview, geometryEpoch: 1 });
+      const retired = frames[1]!;
+      await act(async () =>
+        reject(Object.assign(new Error("Resize"), { code: replace ? "stale_geometry_epoch" : "stale_epoch" })),
+      );
+      expect(interactive()).toBe(false);
+      if (replace) {
+        act(() => stream.onTrack?.({ kind: "video", readyState: "live" } as MediaStreamTrack, replacementStream));
+        expect(video.srcObject).toBeNull();
+      } else {
+        expect(video.srcObject).toBe(originalStream);
+        expect(requestIdr).toHaveBeenCalledWith("reconnect");
+      }
+      present(retired);
+      act(() => stream.onFrame(liveFixtureFrame(2)));
+      await act(async () => vi.advanceTimersByTimeAsync(2000));
+      expect(inspect).toHaveBeenCalledOnce();
+      expect(drawImage.mock.calls.some(([image]) => image.naturalHeight === 720)).toBe(true);
+      expect(interactive()).toBe(false);
+      click();
+      if (replace) {
+        expect(video.srcObject).toBeNull();
+        // A newer inspect triggers a targeted read when the projection is late.
+        await act(async () => vi.advanceTimersByTimeAsync(1000));
+        expect(read).toHaveBeenCalledOnce();
+        expect(video.srcObject).toBe(replacementStream);
+      } else {
+        expect(read).not.toHaveBeenCalled();
+      }
+      expect(interactive()).toBe(false);
+      expect(frames).toHaveLength(3);
+      height = 720;
+      present(frames[2]!);
+      expect(interactive()).toBe(true);
+      expect(inputs).toHaveLength(1);
+      click();
+      expect(inputs).toHaveLength(2);
+      expect(inputs[1]?.action).toMatchObject({ kind: "click", geometryEpoch: 2 });
+      expect(subscriptions).toHaveLength(1);
+    },
+  );
 
   it("ComputerTabView clears pixels and deck thumbnails on terminal denial, ignores late packets and permits explicit retry", async () => {
     const subscriptions: Parameters<ReturnType<typeof createFixtureClient>["computer"]["connectStream"]>[1][] = [];

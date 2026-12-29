@@ -2,9 +2,29 @@
 
 [English](README.md)
 
+`ComputerCapabilities.viewerAnnotations` 独立于原生 `liveAnnotations`，表示支持在客户端会话画面内标注。启动实时引导时可提示模型即将打开会话画面。只有通过已鉴权的流发送 `overlay.viewer` 并登记当前 `geometryEpoch`，才会收到 `overlay.annotations.upsert` 和 `overlay.annotations.clear`。旧客户端可省略提示和登记。
+
+使用 HTTP 流时，`overlay.viewer` 的 `viewerId` 必须对应同一操作者、同一会话的特定 `stream-http` 响应。其他传输方式直接绑定当前连接。标注的 `ttlMs` 省略或为零时，五秒后自动过期。
+
 原生工具契约区分已连接的 Android 设备、已保存的 AVD 和 iOS 模拟器。核实模拟器身份并能确定 API 级别时，通过可选字段 `androidApi` 返回该值。安装计划列出可用软件包。操作进行中的回执可以标明当前组件。设备操作和安装请求由严格的联合类型约束，并携带 Host 实例和命令标识。可选字段 `simulatorInput` 区分 AXe 可用、待安装和不兼容三种状态，缺失时模拟器仅可查看。模拟器点击和滑动携带截图的像素尺寸 `frame`，Android 保留原有请求格式。
 
+可选能力 `androidVideo` 支持通过在线设备 ID 和 AVD 名称发起 `video` 读取。第一版二进制格式采用 16 字节大端包头，依次为 32 位数据长度、一个标志字节（第 0 位表示独立帧，第 1–2 位表示逆时针旋转的直角个数）、三个零字节和 64 位微秒采集时间。每个数据包最多携带 8 MiB 的单个 H.264 Annex B 访问单元。空包仅用于保活。
+
+`NativeVideoPackets.push(bytes)` 默认复制输入。使用 `push(bytes, "take")` 时，调用方交出缓冲区所有权。单个包通过校验且独占整个 `ArrayBuffer` 时，可直接交给下游。分片、粘包或局部视图仍按包分配独立缓冲区，便于下游逐个转移。
+
+可选能力 `androidPreview` 在已有操作员路由上启用 `preview` 读取。每帧以大端无符号 32 位长度开头，后接一张 JPEG 或 PNG。零表示上一帧仍然有效，保留值 `0xffffffff` 表示需要重新鉴权读取。可选能力 `androidContact` 支持单指 `contact` 操作。同一传输上的按下、移动和抬起或取消由同一 UUID 关联。已选用 ADB Keyboard 的模拟器可以通过 `androidIme: "adbKeyboard"` 声明支持已确认的 UTF-8 输入。
+
+设备清单的可选字段 `androidArtwork`、`androidFiles` 和 `avdManager` 分别提供应用图标与快照图片、单文件传输和虚拟设备管理。快照图片请求携带 AVD、快照名和保存时间。文件请求限定在 `/sdcard/Download` 下，只接受经校验的文件名。上传上限为 32 MiB，请求包含摘要和显式覆盖标记。虚拟设备操作使用清单中的镜像标识，删除时需核对完整名称。
+
+可选字段 `NativeInventory.management` 表示支持模拟器生命周期操作、应用查询与管理、设备控制和 Android APK 安装。字段缺失时客户端隐藏相关操作。Host 校验应用标识，文本上限为 256 个 UTF-8 字节，APK 上限为 128 MiB。清空已关机模拟器的数据时必须同时提交设备 ID 和完整名称。
+
+可选的 `androidKeyboard` 和 `apkLaunch` 字段分别表示支持扩展按键和安装后打开应用。`NativeApps.details` 可为 `apps` 中的应用提供名称和版本。带 `open: true` 的安装请求可通过回执的 `opened` 字段单独确认应用是否打开。
+
+支持 Android 模拟器命名快照的 Host 通过 `androidSnapshots` 声明能力。`snapshots` 查询按保存时间从新到旧返回有效名称和可选的 Unix 毫秒时间戳。快照操作携带连接 ID、AVD 名称、快照名称和操作类型。名称以英文字母开头，只能包含英文字母、数字、点、下划线和连字符，最多 64 个字符。快速启动名称 `default_boot` 为保留名称。
+
 `NativeCliId` 定义 Skill 元数据中可声明的工具标识，`NativeCliReport` 包含检测结果与声明工具的 Skill 名称。Skill 无法注册命令、参数、路径或网址。
+
+扩展目录使用 `NativeToolId`。当报告包含 `batchInstall: true` 时，可提交 `id: "batch"` 的安装操作，`packages` 为非空且不重复的 `NativePackage` 标识列表。回执通过 `items` 跟踪各项状态，可有多项同时处于 `running` 状态。扩展诊断报告将 rg 和 jq 列为托管运行时。`source: "bundled"` 表示当前使用的是 Host 随包提供的可执行文件。排队安装运行时可指定 `ifNeeded`，跳过等待期间已就绪的系统副本。ACP 条目的 `installableChannels` 列出本机已满足依赖的渠道，`ifMissingAtVersion` 将安装限定为尚未安装且版本与确认时一致的条目。
 
 [AI 账号中心](../../docs/zh-CN/product/ai-account-center.md)使用 `effectiveAccountBinding` 和 `planAccountPool` 预览及分配账号。两个函数仅读取调用方传入的数据，不写入状态。
 
@@ -16,7 +36,7 @@
 
 [受信设备管理](../../docs/zh-CN/architecture/remote-device-access.md) — 可选的 `DeviceGrant.management` 将受信权限与配对能力、维护权限分开。`ManagementRequest` 和 `ManagementReview` 分别描述设备操作和机主决定。
 
-`agent.delegate` 和 `assignment.apply` 的可选字段 `wakeParent` 用于请求异步跟进。Host 为符合条件的请求记录 `Assignment.parentWake`，取值为 `armed` 或 `pending`。字段缺失时保留原行为。待处理的跟进消息可通过 `delegationUpdates` 携带任务 ID、状态和报告 ID，供合并通知使用。
+`agent.delegate` 和 `assignment.apply` 的可选字段 `wakeParent` 用于请求异步跟进。Host 为符合条件的请求记录 `Assignment.parentWake`，取值为 `armed` 或 `pending`。待发消息可通过 `delegationUpdates` 携带任务 ID、状态、报告 ID 或可选的 `questionId` 引用。阻塞性问题的待发答案可携带 `replyToQuestionId`。协调 Agent 可用 `agent.send` 的 `mode: "queue"` 和 `preferSteer: true` 请求优先通过原生引导向工作 Agent 发送指令。省略这些可选字段时保留原行为。旧版 Host 可忽略偏好并让消息排队。
 
 工作区文件流式写入磁盘时，下载上限为 4 GiB。通过桌面端 IPC 一次性传输整个文件时，缓冲上限为 100 MiB。各格式的预览上限保持不变。
 
@@ -34,7 +54,15 @@
 
 `BrowserCursorEvent` 用归一化视口坐标表示单个会话和控制租约中的 Agent 动作。`agentCursorLabel` 优先采用显式任务标题，排除从提示词截取的默认 Agent 标题。`ComputerCursorSettings.idle` 为可选项，缺省时停留 30 秒，`short` 为 15 秒，`control` 表示显示至控制结束。
 
+伙伴计划运行完成表示任务已交给伙伴。对话发布状态由 `CompanionTurn.publicDelivery` 记录。可选字段 `CompanionTriggerRun.quietAction` 和 `WorkRun.companionQuietAction` 区分静默跳过和延后汇总。摘要可用 `CompanionTriggerRun.digestOf` 关联原始触发回执。旧记录可以缺少这些字段。
+
+当可选字段 `CompanionMemoryRun.restoreScope` 为 `archive_entry` 时，回滚仅恢复一条已遗忘的记忆，保留同一归档中的其他内容。Host 根据私有快照清单执行恢复。旧记录保留文件级恢复警告。
+
 `CompanionWorkerSession.originMessageId` 可选，由 Host 记录聊天或 CLI 主轮次派发任务时对应的公开消息。旧记录、手动启动的 Worker 和后台任务可省略此字段。
+
+`companion.send` 可用 `expectedTurnId` 指定追问的目标回合。支持该字段的 Host 在目标变化时会将消息作为新回合排队。撤回仅在 `companion.turn.cancel` 回执已接受、回合标识匹配且 `withdrawn` 为 `"true"` 时成功。
+
+结果未知时，`companion.turn.check` 对可重试的用户请求返回 `checkedCompanionId`，对已经重试的请求返回 `retryTurnId`。用户明确确认后，用同一授权身份调用 `companion.turn.retry`，将核对命令的 ID 填入 `confirmedCheckId`。普通失败回合无需该可选字段。旧版 Host 可能忽略这些字段，依赖上述检查前请先升级 Host。
 
 `companion.matter.update` 支持可选字段 `expectedVersion`，取自完整读取伙伴文件时返回的版本。支持该字段的 Host 会以 `conflict` 拒绝过期编辑。旧调用方可以省略此字段。`notes` 只包含 Markdown 正文。
 
@@ -103,6 +131,8 @@ Relay 身份请求可用 `RELAY_INITIAL_READ` 指定 `Routes.snapshot` 或 `Rout
 `Agent.nativeGoal` 保存当前原生会话最近一次确认的目标。可选的 `goals` 能力要求适配器实现 `AgentSession.updateGoal` 并发送 `goal.updated` 事件。仅有斜杠命令不足以声明该能力。对话记录中的 `note` 可携带可选的 `goalEvent` 字段，取值为 `started`、`paused` 或 `resumed`。旧版客户端仍可显示记录的文本。
 
 `goalState` 允许独立于 `goals` 观察目标。`SlashCommand` 可声明已验证的 `goalActions`，并在启动依赖只读模式排除的工具时标记 `goalRequiresTools`。
+
+`SnapshotDeferredPart` 将报告、运行记录、规格和通知归入 `activity`，账号配置归入 `accounts`，资料库条目归入 `library`。若有 `ExecutorInfo.deferredSetup`，空的方法列表表示尚未加载。展示登录方式前需按标识和版本匹配 `ExecutorSetup`。
 
 `Readiness.catalogExpiresAt` 记录已有目录何时需要在使用时重新验证。`executorCatalogNeedsRefresh` 区分原生探测与 `modelsOmitted` 精简数据的按需补全，并跳过等待登录、待安装和不支持目录的状态。
 
@@ -211,6 +241,10 @@ Computer 统计信封可连同守护进程的输出帧率一起携带采集与�
 GenUI 契约（`genui.ts`、`genui-stream.ts`）定义归属 Host 的内联可视化界面元数据、限额（`512 KiB`，每条消息最多 8 个界面）、离线运行库 ID（`chart`、`d3`、`katex`、`marked`、`react`、`three`）、`::genui{...}` 指令的格式化与解析，以及线性流式 HTML/CSS/SVG 稳定化（`stabilizeStreamingHtml`、`stabilizeStreamingSvg`、`extractCompleteCssPrefix`）与结构完整性校验（`checkGenuiCompleteness`）。
 
 工作区、项目、编排、终端、浏览器、电脑会话、Spec、计划和运行记录的 URI 通过 `host` 查询参数保留显式指定的 `hostId`。未指定 Host 的链接格式不变。复制的资源 ID 属于对应 Host，共享链接不包含目录的数据版本或授权 ID。
+
+终端回放游标按原始 PTY 输出的 UTF-16 代码单元计数，包含已过滤的设备查询，不包含为恢复模式而添加的序列。进程重启成功后终端 ID 保持不变，`TerminalInfo.generation` 加一。客户端在该值变化时丢弃旧游标。旧版 Host 可能省略此字段，因此客户端发起的重启成功后也会重置游标。 Host 通过 `TerminalStreamTicket.rawReplayCursors` 声明每帧游标准确。直连旧版 Host 时，客户端改用单条 SSE 事件接收回放并通过 HTTP 发送输入，避免中途断线时保存估算的游标。
+
+`ToolOutputChunk.offset` 和 `nextOffset` 都是原始 UTF-8 输出中的字节位置。`hasMore` 为真时，从 `nextOffset` 指示的下一字节继续读取。为兼容旧版 Host，该字段可省略。
 
 文件和差异链接保留工作区和可选的 Host。文件链接中的 `#L18C7-L26` 表示从第 18 行第 7 列到第 26 行。交付物链接保留 Companion ID。路径中的空格、括号和非 ASCII 字符经过编码后可还原。
 

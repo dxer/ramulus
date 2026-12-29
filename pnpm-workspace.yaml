@@ -29,7 +29,7 @@ catalog:
   # Contracts and Host
   '@simplewebauthn/server': 13.3.3
   zod: 4.6.7
-  hono: 4.13.16
+  hono: 4.13.26
   better-sqlite3: 13.2.0
   '@types/better-sqlite3': 9.6.0
   '@hono/node-server': 2.1.11
@@ -99,6 +99,7 @@ catalog:
   chart.js: 4.6.3
   d3: 7.9.2
   three: 0.187.0
+  jsqr: 1.4.0
   katex: 0.19.1
   electron: 45.7.0
   '@capacitor/core': 9.2.0

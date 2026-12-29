@@ -78,6 +78,58 @@ const question = (t: string): ItemOf<"question"> => ({
   answers: null,
 });
 
+describe("worker reports", () => {
+  const completed = turn("t", 1, "completed");
+  const reply = (text: string): ItemOf<"agent_message"> => ({
+    ...base("t"),
+    kind: "agent_message",
+    text,
+    streaming: false,
+  });
+  const card: ItemOf<"agent_report"> = {
+    ...base("t", 7000),
+    kind: "agent_report",
+    reportId: "r",
+    assignmentId: "task",
+    status: "done",
+    summary: "**Ready**",
+    findings: [],
+    artifacts: [],
+    nextAction: null,
+  };
+  const fence = '```ramulus-report\n{"summary":"**Ready**","status":"completed"}\n```';
+
+  it("shows a confirmed trailing report once without altering the original message or earlier examples", () => {
+    const prefix = `Example\n\n${fence}\n\nHere is the result.`;
+    const text = `${prefix}\r\n\r\n${fence}\r\n`;
+    const message = reply(text);
+    const rows = buildEntries([completed], [message, card]);
+    expect(rows.map((e) => e.k)).toEqual(["prose", "agentReport"]);
+    expect(rows[0]).toMatchObject({ id: message.id, item: { text: prefix } });
+    expect(message.text).toBe(text);
+    expect(buildEntries([completed], [reply(fence), card]).map((e) => e.k)).toEqual(["agentReport"]);
+    expect(buildEntries([completed], [reply(card.summary), card]).map((e) => e.k)).toEqual(["agentReport"]);
+  });
+
+  it("preserves an unconfirmed, malformed, quoted, or mismatched report and a longer original answer", () => {
+    const cases: [ItemOf<"agent_message">, ItemOf<"agent_report"> | undefined][] = [
+      [reply(fence), undefined],
+      [reply(fence), { ...card, status: "partial" }],
+      [reply(fence), { ...card, findings: [{ title: "Other", detail: "", severity: "warn" }] }],
+      [{ ...reply(fence), streaming: true }, card],
+      [reply(fence.replace("Ready", "Different")), card],
+      [reply(fence.replace("{", "{broken")), card],
+      [reply(`${fence}\nKeep this paragraph`), card],
+      [reply(`\`\`\`\`markdown\n${fence}\n\`\`\`\``), card],
+      [reply(`${card.summary} with more details`), card],
+    ];
+    for (const [message, next] of cases) {
+      const entries = buildEntries([completed], next ? [message, next] : [message]);
+      expect(entries[0]).toMatchObject({ k: "prose", item: message });
+    }
+  });
+});
+
 describe("final work summaries", () => {
   const done = turn("a", 1, "completed");
   const prompt = user("a");
@@ -107,6 +159,23 @@ describe("final work summaries", () => {
   it.each(["running", "interrupted", "failed", "unknown"] as const)("keeps %s work visible", (status) => {
     const entries = buildEntries([turn("a", 1, status)], trace);
     expect(collapseCompletedWork(entries)).toEqual(entries);
+  });
+
+  it("holds only the last group through a possible final reply until execution resumes", () => {
+    const turns = [turn("a", 1, "running")];
+    const steps = [prompt, tool("a"), tool("a"), progress, tool("a"), tool("a")];
+    const messages = [reply, prose("a", true)];
+    const raw = buildEntries(turns, [...steps, ...messages]);
+    expect(raw.map((e) => e.k)).toEqual(["user", "process", "prose", "process", "prose", "prose", "live"]);
+    expect(raw[1]).not.toHaveProperty("precedesReply");
+    const group = raw[3];
+    expect(group).toMatchObject({ precedesReply: true, active: false });
+    expect(group?.k === "process" && sameEntry(group, { ...group, precedesReply: false })).toBe(false);
+    const settled = buildEntries([done], [...steps, reply]);
+    expect(settled[3]).toMatchObject({ precedesReply: true });
+    expect(collapseCompletedWork(settled, { busyTurnId: "a" })[3]).toBe(settled[3]);
+    const resumed = buildEntries(turns, [...steps, reply, tool("a", "running")]);
+    expect(resumed[3]).not.toHaveProperty("precedesReply");
   });
 
   it("waits for late tool, child, question and approval updates even after the turn completes", () => {
@@ -234,6 +303,12 @@ describe("item → entry mapping", () => {
       mentions: [],
       computerLiveInput: true,
     };
+    const running = buildEntries([turn("t", 1, "running")], [live, think("t"), tool("t", "running")]);
+    const status = running.at(-1);
+    if (status?.k !== "live") throw new Error("Missing live status");
+    expect(status.detailProcessId).toBe(running[1]?.id);
+    expect(status.computerLive).toBe(true);
+    expect(sameEntry(status, { ...status, computerLive: false })).toBe(false);
     const entries = buildEntries(
       [turn("t", 1, "completed")],
       [live, think("t"), tool("t"), user("t"), tool("t"), tool("t"), prose("t")],
@@ -410,7 +485,7 @@ describe("item → entry mapping", () => {
     expect(live?.k === "live" && live.activity.kind).toBe("replying");
     expect(live?.k === "live" && Boolean(live.detailVisibleAbove)).toBe(false);
 
-    // A grouped tool is visible only if the reader opens its group.
+    // The live strip tracks the group so its detail only appears while folded.
     const activeToolEntries = buildEntries(
       [turn("t2", 2, "running")],
       [user("t2"), think("t2"), tool("t2", "running", "execute")],

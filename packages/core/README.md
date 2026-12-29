@@ -2,9 +2,29 @@
 
 [简体中文](README.zh-CN.md)
 
+`ComputerCapabilities.viewerAnnotations` advertises viewer-only guides separately from the native `liveAnnotations` flag. The optional Live start hint allows the model to prepare for a viewer before video arrives. Only `overlay.viewer` on the authenticated stream enables delivery for its current `geometryEpoch`. Existing `overlay.annotations.upsert` and `overlay.annotations.clear` controls carry updates. Older clients can omit the hint and subscription.
+
+For HTTP streaming, `overlay.viewer.viewerId` identifies the specific `stream-http` response owned by the same actor and session. Other transports use the connection itself. An omitted or zero `ttlMs` expires after five seconds.
+
 The native contracts distinguish connected Android transports, saved AVDs and iOS simulators. The optional `androidApi` field carries the API level of a matched emulator when known. Install plans enumerate supported packages. An in-progress receipt can identify the current component. Device actions and installer requests are strict unions with a Host instance and command ID. The optional `simulatorInput` field distinguishes available AXe, setup and incompatible installations. Missing capability means view only. Simulator taps and swipes carry `frame` dimensions in screenshot pixels. Android keeps its existing payload.
 
+An optional `androidVideo` capability enables a `video` read with a live device ID and AVD name. The v1 binary format uses a 16-byte big-endian header with a 32-bit byte count, one flags byte (bit 0 for an independent picture, bits 1–2 for counterclockwise quarter turns), three zero bytes and a 64-bit capture time in microseconds. Each payload is one H.264 Annex B access unit up to 8 MiB. Empty packets indicate liveness only.
+
+`NativeVideoPackets.push(bytes)` copies borrowed input. With `push(bytes, "take")`, the caller gives up ownership. A single validated packet occupying an entire `ArrayBuffer` can then pass through unchanged. Fragmented packets, coalesced packets and partial views still yield separate buffers so the consumer can transfer each one independently.
+
+The optional `androidPreview` capability enables a `preview` read on the existing operator route. Each packet starts with a big-endian 32-bit unsigned length, followed by one JPEG or PNG. Zero confirms the previous image. The reserved length `0xffffffff` requests a new authorized read. The optional `androidContact` flag covers single-pointer `contact` actions. One UUID links down, move and up or cancel on the same transport. An emulator with the selected ADB Keyboard input method can advertise `androidIme: "adbKeyboard"` for committed UTF-8 input.
+
+The optional inventory fields `androidArtwork`, `androidFiles` and `avdManager` cover launcher and snapshot images, single-file transfers and virtual device management. A snapshot image request identifies the AVD, name and save time. A file request carries a validated leaf name within `/sdcard/Download`. The 32 MiB upload contract includes the digest and an explicit replacement flag. AVD actions use advertised image IDs and require a matching name for deletion.
+
+The optional `NativeInventory.management` flag advertises simulator lifecycle actions, package reads and actions, device controls and the Android APK route. Clients should hide these actions when the flag is absent. The Host validates app identifiers and limits text to 256 UTF-8 bytes and APKs to 128 MiB. Erasing a stopped simulator requires its exact name alongside its ID.
+
+The optional `androidKeyboard` and `apkLaunch` flags enable extended key events and opening a package after installation respectively. `NativeApps.details` can supply labels and versions for entries in `apps`. An install request with `open: true` can return `opened` separately from its installation state.
+
+Hosts supporting named Android emulator snapshots advertise `androidSnapshots`. The `snapshots` read returns valid names and optional save times in Unix milliseconds, newest first. Snapshot actions carry a transport ID, AVD name, snapshot name and operation. Names start with an ASCII letter and allow up to 64 letters, digits, periods, underscores or hyphens. The Quick Boot name `default_boot` is reserved.
+
 `NativeCliId` lists the tool IDs supported in Skill frontmatter. `NativeCliReport` contains discovery results and declaring Skill names. Commands, arguments, paths and URLs cannot be registered by a Skill.
+
+The extended inventory uses `NativeToolId`. A report with `batchInstall: true` accepts an install action with `id: "batch"` and a nonempty list of distinct `NativePackage` IDs in `packages`. The receipt tracks each selection in `items`. Multiple items can be `running` concurrently. The extended doctor report includes rg and jq as managed runtimes. A runtime with `source: "bundled"` uses the executable shipped with the Host. A queued runtime install may use `ifNeeded` to skip a newly available system copy. For ACP entries, `installableChannels` lists channels with local prerequisites and `ifMissingAtVersion` binds an install to the reviewed version of a missing entry.
 
 The [AI account center](../../docs/en/product/ai-account-center.md) uses `effectiveAccountBinding` and `planAccountPool` for deterministic previews and assignment. Both functions consume caller-supplied data and have no side effects.
 
@@ -16,7 +36,7 @@ The optional `UsageExecutorQuota.gateway` field carries an opaque key and the ga
 
 [Trusted device management](../../docs/en/architecture/remote-device-access.md) — The optional `DeviceGrant.management` contract keeps trusted domains separate from pairing capabilities and maintenance. `ManagementRequest` and `ManagementReview` distinguish device tasks from owner decisions.
 
-The optional `wakeParent` field on `agent.delegate` and `assignment.apply` requests asynchronous follow-up. The Host records `Assignment.parentWake` as `armed` or `pending` for eligible requests. An absent field preserves the previous behavior. Pending follow-ups may carry `delegationUpdates` with assignment IDs, statuses and report IDs for batching.
+The optional `wakeParent` field on `agent.delegate` and `assignment.apply` requests asynchronous follow-up. The Host records `Assignment.parentWake` as `armed` or `pending` for eligible requests. Pending follow-ups may carry `delegationUpdates` with assignment IDs, statuses, report IDs or optional `questionId` references. A blocking answer can carry `replyToQuestionId` until delivery. A coordinator can request native steering of a queued worker instruction with `agent.send` using `mode: "queue"` and `preferSteer: true`. Omitting these optional fields preserves prior behavior. Older Hosts can ignore the preference and queue the message.
 
 Workspace downloads support up to 4 GiB when writing to disk. The 100 MiB buffer limit applies to whole-file transfers through Desktop IPC. Each preview format keeps its own size limit.
 
@@ -34,7 +54,15 @@ Workspace downloads support up to 4 GiB when writing to disk. The 100 MiB buffer
 
 `BrowserCursorEvent` describes an Agent action at normalized viewport coordinates for one session and control lease. `agentCursorLabel` prefers an explicit task title and excludes default prompt-derived Agent titles. `ComputerCursorSettings.idle` is optional. Omission means 30 seconds, `short` means 15 seconds and `control` keeps the cursor visible until control ends.
 
+A completed Companion Plan run records handoff to the Companion. Chat publication is tracked by `CompanionTurn.publicDelivery`. The optional fields `CompanionTriggerRun.quietAction` and `WorkRun.companionQuietAction` distinguish silence from a deferred digest. A digest can link its original trigger receipts through `CompanionTriggerRun.digestOf`. Older records may omit these fields.
+
+An optional `CompanionMemoryRun.restoreScope` of `archive_entry` means rollback restores only one forgotten note and preserves other notes in the same archive. The Host uses the private snapshot manifest to apply the restore. Older records keep the file-level warning.
+
 The optional `CompanionWorkerSession.originMessageId` identifies the public message at dispatch on a chat or CLI Main turn. Legacy records, manually started Workers and background launches can omit it.
+
+`companion.send` accepts an optional `expectedTurnId` for steering. A supporting Host queues a new turn if the target has changed. A withdrawal succeeds only when the accepted `companion.turn.cancel` receipt names the requested turn and reports `withdrawn` as `"true"`.
+
+For an unknown outcome, `companion.turn.check` can return `checkedCompanionId` for an eligible user request or `retryTurnId` for an existing retry. After explicit consent, send the check command ID as `confirmedCheckId` on `companion.turn.retry` under the same authority. Ordinary failed turns do not require this optional field. Older Hosts can ignore these fields. Upgrade the Host before relying on the new checks.
 
 `companion.matter.update` accepts an optional `expectedVersion` from a complete Companion file read. A supporting Host rejects a stale edit with `conflict`. Existing callers may omit the field. The `notes` field contains the Markdown body only.
 
@@ -103,6 +131,8 @@ The optional `Agent.nativeTasks` snapshot and `tasks.updated` adapter event iden
 `Agent.nativeGoal` holds the last confirmed goal for its native thread. The optional `goals` capability requires `AgentSession.updateGoal` and `goal.updated` events. A slash command alone cannot supply this contract. Conversation notes can carry an optional `goalEvent` of `started`, `paused` or `resumed`. The note text remains readable by older clients.
 
 `goalState` allows observation independently of `goals`. A `SlashCommand` may supply verified `goalActions` and mark `goalRequiresTools` when activation depends on tools excluded in read-only mode.
+
+`SnapshotDeferredPart` groups reports, runs, specs and notifications under `activity`, account configuration under `accounts`, and Library entries under `library`. When `ExecutorInfo.deferredSetup` is present, an empty methods list is incomplete. Match it with `ExecutorSetup` by ID and revision before offering sign-in methods.
 
 `Readiness.catalogExpiresAt` records when the Host should revalidate a populated catalog on use. `executorCatalogNeedsRefresh` distinguishes native discovery from client hydration of `modelsOmitted` entries and skips sign-in, installation and unsupported states.
 
@@ -211,6 +241,10 @@ Archive controls can query a single Agent or build one schedule-blocker index fo
 GenUI contracts (`genui.ts`, `genui-stream.ts`) define Host-owned inline visual surface metadata, limits (`512 KiB`, max 8 surfaces per message), offline library IDs (`chart`, `d3`, `katex`, `marked`, `react`, `three`), `::genui{...}` directive formatting and parsing, linear streaming HTML/CSS/SVG stabilization (`stabilizeStreamingHtml`, `stabilizeStreamingSvg`, `extractCompleteCssPrefix`), and structural completeness validation (`checkGenuiCompleteness`).
 
 Workspace, project, coordination, terminal, browser, computer, Spec, plan and run URIs preserve an explicit `hostId` in the `host` query parameter. Links without a Host keep their original form. A copied resource ID is local to its Host. Directory epochs and grant IDs stay out of shared links.
+
+Terminal replay cursors count UTF-16 units in the original PTY output, including filtered device queries and excluding mode restoration sequences. A successful process restart keeps the terminal ID and increments `TerminalInfo.generation`. Clients discard prior cursors when this value changes. Older Hosts can omit the field, so clients also reset on a successful local restart. A Host advertises exact per-frame cursors with `TerminalStreamTicket.rawReplayCursors`. For older direct connections the Client uses the single SSE replay event and HTTP input so a disconnect cannot persist an estimated intermediate cursor.
+
+`ToolOutputChunk.offset` and `nextOffset` are byte positions in the original UTF-8 output. Continue from the exclusive `nextOffset` when `hasMore` is true. The field is optional for compatibility with older Hosts.
 
 File and diff links preserve the workspace and optional Host. A file fragment such as `#L18C7-L26` carries the starting line and column and the last line. Artifact links preserve the Companion ID. Encoded spaces, parentheses and non-ASCII characters round-trip as path data.
 

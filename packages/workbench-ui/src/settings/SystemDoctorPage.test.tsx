@@ -1,26 +1,27 @@
 // @vitest-environment happy-dom
 import { createHostStore, type HostClient, HostRequestError } from "@ramulus/client";
-import { NativeCliId, type NativeCliReport, type SystemDoctorReport } from "@ramulus/core";
+import { type NativeCliReport, NativeToolId, type SystemDoctorReport } from "@ramulus/core";
 import { createI18n, translate } from "@ramulus/i18n";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFixtureClient } from "../fixtures/index.ts";
-import type { T } from "../i18n.tsx";
+import { I18nProvider, type T } from "../i18n.tsx";
 import { type WorkbenchPlatform, webPlatform } from "../platform.ts";
 import * as platformIO from "../platform-io.ts";
 import { defaultShortcutPrefs } from "../state/shortcuts.ts";
 import { Workbench } from "../Workbench.tsx";
 import { searchSettings } from "./registry.ts";
+import { type InstallOutcome, useInstallBatch } from "./use-install-batch.ts";
 
 afterEach(() => {
   cleanup();
   localStorage.clear();
 });
 
-function mountWithClient(client: HostClient, platformOverrides?: Partial<WorkbenchPlatform>) {
+function mountWithClient(client: HostClient, platformOverrides?: Partial<WorkbenchPlatform>, reactStrictMode = false) {
   const store = createHostStore(client, { reconnectDelayMs: 50, treeCacheKey: null });
   const platform: WorkbenchPlatform = { ...webPlatform(), ...platformOverrides };
-  const rendered = render(<Workbench store={store} platform={platform} storageKey={null} />);
+  const rendered = render(<Workbench store={store} platform={platform} storageKey={null} />, { reactStrictMode });
   return {
     ...rendered,
     store,
@@ -52,6 +53,7 @@ describe("SystemDoctorPage & Settings › System", () => {
 
     for (const [query, id] of [
       ["github", "gh"],
+      ["git-delta", "delta"],
       ["adb", "adb"],
       ["ios", "simctl"],
       ["axe", "axe"],
@@ -63,6 +65,16 @@ describe("SystemDoctorPage & Settings › System", () => {
         searchSettings(query, ctx).some((hit) => hit.page === "nativeCli" && hit.target === `nativeCli.${id}`),
       ).toBe(true);
     }
+    for (const [query, id] of [
+      ["rg", "rg"],
+      ["ripgrep", "rg"],
+      ["jq", "jq"],
+      ["json", "jq"],
+    ] as const) {
+      const hits = searchSettings(query, ctx);
+      expect(hits.some((hit) => hit.page === "system" && hit.target === `system.${id}`)).toBe(true);
+      expect(hits.some((hit) => hit.page === "nativeCli")).toBe(false);
+    }
     expect(searchSettings("ffmpeg", ctx).some((h) => h.page === "system")).toBe(true);
     expect(searchSettings("环境医生", ctx).some((h) => h.target === "sys.checks.section")).toBe(true);
     expect(searchSettings("镜像", ctx).some((h) => h.target === "sys.mirror.label")).toBe(true);
@@ -70,6 +82,89 @@ describe("SystemDoctorPage & Settings › System", () => {
     expect(searchSettings("诊断包", ctx).some((h) => h.target === "sys.diag.section")).toBe(true);
     expect(searchSettings("命令行", ctx).some((h) => h.target === "sys.cli.section")).toBe(true);
     expect(searchSettings("ramulus-computer", ctx).some((h) => h.target === "sys.cli.section")).toBe(true);
+  });
+
+  it("selects only available plans, shares prerequisites and reports partial results on the original receipt", async () => {
+    const fixture = createFixtureClient({ script: false, latencyMs: 0 });
+    const report: NativeCliReport = {
+      instance: crypto.randomUUID(),
+      batchInstall: true,
+      tools: [
+        { id: "android", status: "missing", skills: [] },
+        { id: "adb", status: "missing", skills: [] },
+        { id: "emulator", status: "missing", skills: [] },
+        { id: "delta", status: "found", skills: [] },
+        { id: "axe", status: "unknown", skills: [] },
+      ],
+      plans: [
+        { id: "android", method: "google", packages: ["android"] },
+        { id: "adb", method: "google", packages: ["android", "adb"] },
+        { id: "emulator", method: "google", packages: ["android", "emulator"] },
+        { id: "androidKit", method: "google", packages: ["android", "adb", "emulator"] },
+        { id: "axe", method: "axe", packages: ["axe"] },
+      ],
+    };
+    const perform = vi.fn<NonNullable<HostClient["nativeDevices"]>["perform"]>().mockRejectedValueOnce(Error("lost"));
+    const result = vi
+      .fn<NonNullable<HostClient["nativeDevices"]>["result"]>()
+      .mockImplementationOnce(async (key) => ({
+        ...key,
+        state: "running",
+        installing: "batch",
+        items: [
+          { id: "android", state: "ok" },
+          { id: "adb", state: "running" },
+          { id: "emulator", state: "waiting" },
+        ],
+      }))
+      .mockImplementation(async (key) => ({
+        ...key,
+        state: "manual",
+        installing: "batch",
+        items: [
+          { id: "android", state: "ok" },
+          { id: "adb", state: "ok" },
+          { id: "emulator", state: "manual" },
+        ],
+      }));
+    const getNativeCliTools = vi.fn(async () => report);
+    const app = mountWithClient({
+      ...fixture,
+      getNativeCliTools,
+      nativeDevices: { perform, result, list: vi.fn(), logs: vi.fn(), screen: vi.fn() },
+    });
+    try {
+      const dlg = await openSystemSettings("原生 CLI 工具");
+      fireEvent.click(await within(dlg).findByRole("button", { name: "批量安装" }));
+      expect(within(dlg).queryByText("ripgrep (rg)")).toBeNull();
+      expect(within(dlg).queryByText("jq")).toBeNull();
+      expect(within(dlg).queryByText("内置随附")).toBeNull();
+      const picker = within(await screen.findByRole("dialog", { name: "批量安装" }));
+      expect(picker.getAllByRole("checkbox")).toHaveLength(3);
+      const cli = picker.getByRole("checkbox", { name: /^Android CLI/ });
+      fireEvent.click(picker.getByRole("checkbox", { name: /Debug Bridge/ }));
+      fireEvent.click(picker.getByRole("checkbox", { name: /Emulator/ }));
+      expect(cli.getAttribute("aria-checked")).toBe("true");
+      expect(cli.hasAttribute("disabled")).toBe(true);
+      expect(perform).not.toHaveBeenCalled();
+      fireEvent.click(picker.getByRole("button", { name: "安装所选（3）" }));
+      await within(dlg).findByText("已找到 2 项", {}, { timeout: 3000 });
+      expect(within(dlg).getByRole("img", { name: "2 项待配置" })).toBeTruthy();
+      expect(within(dlg).getByText("2 项待配置")).toBeTruthy();
+      expect(getNativeCliTools).toHaveBeenCalledTimes(1);
+      await within(dlg).findByText(/已就绪 2\/3.*Android Emulator/, {}, { timeout: 4000 });
+      expect(getNativeCliTools).toHaveBeenCalledTimes(2);
+      expect(perform).toHaveBeenCalledTimes(1);
+      expect(perform.mock.calls[0]?.[0].action).toEqual({
+        kind: "install",
+        id: "batch",
+        packages: ["android", "adb", "emulator"],
+      });
+      expect(result.mock.calls[0]?.[0].commandId).toBe(perform.mock.calls[0]?.[0].commandId);
+    } finally {
+      app.dispose();
+      fixture.dispose();
+    }
   });
 
   it("installs only on explicit request, recovers the original receipt and clears the setup reminder", async () => {
@@ -237,14 +332,17 @@ describe("SystemDoctorPage & Settings › System", () => {
       const dlg = await openSystemSettings("原生 CLI 工具");
       fireEvent.click(await within(dlg).findByRole("button", { name: "移动设备" }));
       await vi.dynamicImportSettled();
-      const phone = await screen.findByRole("button", { name: /Test Phone/ });
+      const phone = await screen.findByRole("button", { name: /^Test Phone/ });
       expect(devices.screen).not.toHaveBeenCalled();
       fireEvent.click(phone);
-      await screen.findByAltText("Test Phone");
+      const image = await screen.findByAltText("Test Phone");
+      expect(screen.queryByRole("button", { name: "沉浸全屏" })).toBeNull();
+      Object.defineProperties(image, { naturalWidth: { value: 390 }, naturalHeight: { value: 844 } });
+      fireEvent.load(image);
       expect(screen.queryByText("选择一台设备")).toBeNull();
       const toolbar = within(screen.getByRole("region", { name: "Test Phone" }));
       expect(toolbar.getByRole("button", { name: "沉浸全屏" })).toBeTruthy();
-      expect(toolbar.queryByRole("button", { name: "近期日志" })).toBeNull();
+      expect(toolbar.getByRole("button", { name: "近期日志" })).toBeTruthy();
       fireEvent.click(toolbar.getByRole("button", { name: /设备列表 · Test Phone · 已连接/ }));
       expect((await screen.findByRole("menuitemradio", { name: /Test Phone/ })).getAttribute("aria-checked")).toBe(
         "true",
@@ -257,7 +355,7 @@ describe("SystemDoctorPage & Settings › System", () => {
       fireEvent.click(switcher);
       fireEvent.click(await screen.findByRole("menuitem", { name: "设备列表" }));
       await screen.findByText("选择一台设备");
-      expect(document.activeElement).toBe(screen.getByRole("button", { name: /Test Tablet/ }));
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Test Tablet/ }));
       expect(list).toHaveBeenCalledTimes(1);
       expect(devices.perform).not.toHaveBeenCalled();
       expect(devices.logs).not.toHaveBeenCalled();
@@ -266,6 +364,321 @@ describe("SystemDoctorPage & Settings › System", () => {
       fixture.dispose();
     }
   });
+  it("loads user apps on demand, filters locally and confirms removal on the selected device", async () => {
+    const fixture = createFixtureClient({ script: false, latencyMs: 0 });
+    const id = "android:4:demo";
+    const apps = vi
+      .fn()
+      .mockResolvedValueOnce({
+        apps: ["dev.first", "dev.second"],
+        details: [{ id: "dev.second", label: "Demo Book", version: "24" }],
+      })
+      .mockResolvedValue({ apps: ["dev.first"] });
+    const perform = vi
+      .fn<NonNullable<HostClient["nativeDevices"]>["perform"]>()
+      .mockImplementation(async (key) => ({ ...key, state: "ok" }));
+    const devices = {
+      list: vi.fn().mockResolvedValue({
+        instance: "test",
+        management: true,
+        issues: [],
+        devices: [{ id, kind: "android", name: "Demo", detail: "Demo", state: "ready", avd: "Demo" }],
+      }),
+      apps,
+      installApk: vi.fn(),
+      screen: vi.fn(),
+      logs: vi.fn(),
+      perform,
+      result: vi.fn(),
+    };
+    const app = mountWithClient({
+      ...fixture,
+      getNativeCliTools: async () => ({ instance: "test", tools: [] }),
+      nativeDevices: devices,
+    });
+    try {
+      const dlg = await openSystemSettings("原生 CLI 工具");
+      fireEvent.click(await within(dlg).findByRole("button", { name: "移动设备" }));
+      await vi.dynamicImportSettled();
+      fireEvent.click(await screen.findByRole("button", { name: "更多操作 · Demo" }));
+      expect(apps).not.toHaveBeenCalled();
+      fireEvent.click(await screen.findByRole("menuitem", { name: "已安装应用" }));
+      await screen.findByText("dev.second");
+      expect(screen.getByText("Demo Book")).toBeTruthy();
+      expect(screen.getByText("构建 24")).toBeTruthy();
+      fireEvent.change(screen.getByRole("searchbox", { name: "搜索应用或包名" }), { target: { value: "book" } });
+      expect(screen.queryByText("dev.first")).toBeNull();
+      expect(devices.screen).not.toHaveBeenCalled();
+      fireEvent.change(screen.getByRole("searchbox", { name: "搜索应用或包名" }), { target: { value: "SECOND" } });
+      expect(screen.queryByText("dev.first")).toBeNull();
+      expect(apps).toHaveBeenCalledTimes(1);
+      for (const answer of ["取消", "卸载应用"]) {
+        fireEvent.click(await screen.findByRole("button", { name: "更多操作 · dev.second" }));
+        fireEvent.click(await screen.findByRole("menuitem", { name: "卸载应用" }));
+        const confirm = await screen.findByRole("dialog", { name: "卸载应用" });
+        expect(confirm.textContent).toContain("dev.second");
+        expect(perform).not.toHaveBeenCalled();
+        fireEvent.click(within(confirm).getByRole("button", { name: answer }));
+      }
+      await waitFor(() => expect(apps).toHaveBeenCalledTimes(2));
+      expect(perform.mock.calls[0]?.[0].action).toEqual({
+        kind: "app",
+        id,
+        appId: "dev.second",
+        operation: "uninstall",
+      });
+      expect(screen.queryByText("dev.second")).toBeNull();
+      expect(devices.screen).not.toHaveBeenCalled();
+      fireEvent.change(screen.getByRole("searchbox", { name: "搜索应用或包名" }), { target: { value: "" } });
+      devices.screen.mockResolvedValue(new Blob());
+      fireEvent.click(await screen.findByRole("button", { name: "打开应用 · dev.first" }));
+      await screen.findByAltText("Demo");
+      expect(perform.mock.calls[1]?.[0].action).toEqual({ kind: "app", id, appId: "dev.first", operation: "launch" });
+      expect(apps).toHaveBeenCalledTimes(2);
+      expect(devices.screen).toHaveBeenCalledWith(id, expect.anything(), undefined);
+    } finally {
+      app.dispose();
+      fixture.dispose();
+    }
+  });
+  it("recovers the original install-and-open receipt and never retries the upload or launches twice", async () => {
+    const fixture = createFixtureClient({ script: false, latencyMs: 0 });
+    const id = "android:4:demo";
+    const devices = {
+      list: vi.fn().mockResolvedValue({
+        instance: "test",
+        management: true,
+        apkLaunch: true,
+        issues: [],
+        devices: [{ id, kind: "android", name: "Demo", detail: "Demo", state: "ready", avd: "Demo" }],
+      }),
+      apps: vi.fn().mockResolvedValue({ apps: [] }),
+      installApk: vi.fn().mockRejectedValue(new Error("interrupted")),
+      screen: vi.fn().mockResolvedValue(new Blob()),
+      logs: vi.fn(),
+      perform: vi.fn(),
+      result: vi.fn().mockImplementation(async (key) => ({ ...key, state: "ok", opened: true })),
+    };
+    const app = mountWithClient({
+      ...fixture,
+      getNativeCliTools: async () => ({ instance: "test", tools: [] }),
+      nativeDevices: devices,
+    });
+    try {
+      const dlg = await openSystemSettings("原生 CLI 工具");
+      fireEvent.click(await within(dlg).findByRole("button", { name: "移动设备" }));
+      await vi.dynamicImportSettled();
+      fireEvent.click(await screen.findByRole("button", { name: "更多操作 · Demo" }));
+      fireEvent.click(await screen.findByRole("menuitem", { name: "已安装应用" }));
+      await screen.findByRole("button", { name: "安装 APK" });
+      const picker = document.querySelector<HTMLInputElement>('.device-apps input[type="file"]');
+      if (!picker) throw new Error("missing file picker");
+      const file = new File(["data"], "Sample.apk");
+      for (const answer of ["取消", "安装 APK"]) {
+        fireEvent.change(picker, { target: { files: [file] } });
+        const dialog = await screen.findByRole("dialog", { name: "安装 APK" });
+        const toggle = within(dialog).getByRole("switch", { name: "安装后打开" });
+        expect(toggle.getAttribute("aria-checked")).toBe("false");
+        fireEvent.click(toggle);
+        expect(devices.installApk).not.toHaveBeenCalled();
+        fireEvent.click(within(dialog).getByRole("button", { name: answer }));
+        await waitFor(() => expect(document.querySelector(".dlg.confirm")).toBeNull());
+      }
+      await screen.findByAltText("Demo", {}, { timeout: 3000 });
+      expect(devices.installApk).toHaveBeenCalledTimes(1);
+      const [key, body] = devices.installApk.mock.calls[0] ?? [];
+      expect(key).toMatchObject({ instance: "test", id, open: true });
+      expect(body).toBe(file);
+      expect(devices.result).toHaveBeenCalledWith({ instance: "test", commandId: key.commandId }, expect.anything());
+      expect(devices.perform).not.toHaveBeenCalled();
+    } finally {
+      app.dispose();
+      fixture.dispose();
+    }
+  });
+  it("checks a slow cold boot without offering another boot or erase, then resumes the matched AVD", async () => {
+    const fixture = createFixtureClient({ script: false, latencyMs: 0 });
+    const saved = { id: "avd:Demo", kind: "avd", name: "Demo", detail: "android-36", state: "stopped" };
+    const running = {
+      id: "android:2:emulator-5554",
+      kind: "android",
+      name: "Demo",
+      detail: "emulator-5554",
+      state: "ready",
+      avd: "Demo",
+    };
+    let booted = false;
+    const devices = {
+      list: vi.fn().mockImplementation(async () => ({
+        instance: "test",
+        management: true,
+        issues: [],
+        devices: [booted ? running : saved],
+      })),
+      screen: vi.fn(async () => new Blob()),
+      logs: vi.fn(),
+      perform: vi.fn().mockImplementation(async (key) => ({ ...key, state: "unknown" })),
+      result: vi.fn(),
+    };
+    const app = mountWithClient({
+      ...fixture,
+      getNativeCliTools: async () => ({ instance: "test", tools: [] }),
+      nativeDevices: devices,
+    });
+    try {
+      const dlg = await openSystemSettings("原生 CLI 工具");
+      fireEvent.click(await within(dlg).findByRole("button", { name: "移动设备" }));
+      await vi.dynamicImportSettled();
+      fireEvent.click(await screen.findByRole("button", { name: "更多操作 · Demo" }));
+      fireEvent.click(await screen.findByRole("menuitem", { name: "冷启动" }));
+      const checking = await screen.findByText("正在确认设备状态…");
+      const pane = within(checking.closest<HTMLElement>(".device-stage")!);
+      expect(pane.queryByRole("button", { name: "启动" })).toBeNull();
+      fireEvent.click(pane.getByRole("button", { name: "更多操作" }));
+      await screen.findByRole("menuitem", { name: "刷新" });
+      expect(screen.queryByRole("menuitem", { name: "清空数据并启动" })).toBeNull();
+      expect(screen.queryByRole("menuitem", { name: "冷启动" })).toBeNull();
+      fireEvent.keyDown(document, { key: "Escape" });
+      fireEvent.click(pane.getByRole("button", { name: /设备列表 · Demo/ }));
+      fireEvent.click(await screen.findByRole("menuitem", { name: "设备列表" }));
+      const row = (await screen.findByRole("button", { name: "更多操作 · Demo" })).closest<HTMLElement>(
+        ".device-entry",
+      );
+      if (!row) throw new Error("missing device");
+      expect(within(row).queryByRole("button", { name: /启动/ })).toBeNull();
+      fireEvent.click(within(row).getByRole("button", { name: "更多操作 · Demo" }));
+      await screen.findByRole("menuitem", { name: "原生 CLI 工具" });
+      expect(screen.queryByRole("menuitem", { name: "冷启动" })).toBeNull();
+      expect(screen.queryByRole("menuitem", { name: "清空数据并启动" })).toBeNull();
+      fireEvent.keyDown(document, { key: "Escape" });
+      fireEvent.click(within(row).getByText("Demo"));
+      await screen.findByText("正在确认设备状态…");
+      booted = true;
+      // Let the inventory poll discover the new transport without manual refresh.
+      await waitFor(() => expect(devices.screen).toHaveBeenCalled(), { timeout: 5500 });
+      await screen.findByAltText("Demo");
+      expect(devices.perform).toHaveBeenCalledTimes(1);
+      expect(devices.perform.mock.calls[0]?.[0].action).toEqual({ kind: "coldBoot", id: saved.id });
+      expect(devices.screen).toHaveBeenCalledWith(running.id, expect.anything(), undefined);
+    } finally {
+      app.dispose();
+      fixture.dispose();
+    }
+  }, 12000);
+  it("manages only the selected emulator from the list and opens logs without a screen read", async () => {
+    const fixture = createFixtureClient({ script: false, latencyMs: 0 });
+    let finishBoot!: () => void;
+    const boot = new Promise<void>((resolve) => {
+      finishBoot = resolve;
+    });
+    const perform = vi.fn<NonNullable<HostClient["nativeDevices"]>["perform"]>().mockImplementation(async (key) => {
+      if (key.action.kind === "start") await boot;
+      return { ...key, state: "ok" };
+    });
+    const list = vi.fn<NonNullable<HostClient["nativeDevices"]>["list"]>().mockImplementation(async () => ({
+      instance: "test",
+      issues: [],
+      devices: [
+        { id: "usb:1", kind: "android", name: "USB phone", detail: "USB", state: "ready" },
+        {
+          id: "sim:B",
+          kind: "simulator",
+          name: "Test Tablet",
+          detail: "iOS",
+          state: perform.mock.lastCall?.[0].action.kind === "stop" ? "stopped" : "ready",
+        },
+      ],
+    }));
+    const devices = {
+      list,
+      screen: vi.fn(async () => new Blob()),
+      logs: vi.fn(async () => ({ text: "Test log" })),
+      perform,
+      result: vi.fn(),
+    };
+    const app = mountWithClient({
+      ...fixture,
+      getNativeCliTools: async () => ({ instance: "test", tools: [] }),
+      nativeDevices: devices,
+    });
+    try {
+      const dlg = await openSystemSettings("原生 CLI 工具");
+      fireEvent.click(await within(dlg).findByRole("button", { name: "移动设备" }));
+      await vi.dynamicImportSettled();
+      fireEvent.click(await screen.findByRole("button", { name: "更多操作 · USB phone" }));
+      expect(screen.queryByRole("menuitem", { name: "关机" })).toBeNull();
+      fireEvent.click(await screen.findByRole("menuitem", { name: "近期日志" }));
+      await screen.findByText("Test log");
+      expect(devices.logs).toHaveBeenCalledWith("usb:1", expect.anything());
+      fireEvent.click(screen.getByRole("button", { name: /设备列表 · USB phone/ }));
+      fireEvent.click(await screen.findByRole("menuitem", { name: "设备列表" }));
+      for (const answer of ["取消", "关机"]) {
+        fireEvent.click(await screen.findByRole("button", { name: "更多操作 · Test Tablet" }));
+        fireEvent.click(await screen.findByRole("menuitem", { name: "关机" }));
+        const confirm = await screen.findByRole("dialog", { name: "关机" });
+        expect(within(confirm).getByText("Test Tablet")).toBeTruthy();
+        expect(perform).not.toHaveBeenCalled();
+        fireEvent.click(within(confirm).getByRole("button", { name: answer }));
+      }
+      const start = await screen.findByRole("button", { name: "启动 · Test Tablet" });
+      expect(perform.mock.calls[0]?.[0].action).toEqual({ kind: "stop", id: "sim:B" });
+      expect(devices.screen).not.toHaveBeenCalled();
+      fireEvent.click(start);
+      const starting = await screen.findByText("正在启动…");
+      expect(starting.getAttribute("role")).toBe("status");
+      expect(starting.closest(".device-boot-screen")?.getAttribute("data-tablet")).toBe("true");
+      expect(document.querySelector(".device-input-note")?.getAttribute("aria-hidden")).toBe("true");
+      expect(screen.getByRole("button", { name: /设备列表 · Test Tablet · 正在启动/ }).hasAttribute("disabled")).toBe(
+        true,
+      );
+      expect(devices.screen).not.toHaveBeenCalled();
+      finishBoot();
+      await screen.findByAltText("Test Tablet");
+      expect(screen.queryByText("正在启动…")).toBeNull();
+      expect(document.querySelector(".device-boot-screen [role=status]")?.textContent).toBe("加载中…");
+      expect(perform).toHaveBeenCalledTimes(2);
+      expect(perform.mock.calls[1]?.[0].action).toEqual({ kind: "start", id: "sim:B" });
+      expect(devices.screen).toHaveBeenCalledWith("sim:B", expect.anything(), undefined);
+      expect(devices.logs).toHaveBeenCalledTimes(1);
+    } finally {
+      app.dispose();
+      fixture.dispose();
+    }
+  });
+
+  it("requires a fresh inventory after an unknown outcome and never replays the install", async () => {
+    const fixture = createFixtureClient({ script: false, latencyMs: 0 });
+    const perform = vi
+      .fn<NonNullable<HostClient["nativeDevices"]>["perform"]>()
+      .mockImplementation(async ({ instance, commandId }) => ({
+        instance,
+        commandId,
+        state: "unknown",
+      }));
+    const app = mountWithClient({
+      ...fixture,
+      getNativeCliTools: async () => ({
+        instance: "host",
+        tools: [{ id: "gh", status: "missing", skills: [] }],
+        plans: [{ id: "gh", method: "brew", packages: ["gh"] }],
+      }),
+      nativeDevices: { list: vi.fn(), screen: vi.fn(), logs: vi.fn(), perform, result: vi.fn() },
+    });
+    try {
+      const dlg = within(await openSystemSettings("原生 CLI 工具"));
+      const button = await dlg.findByRole("button", { name: "安装 · GitHub CLI" });
+      fireEvent.click(button);
+      await dlg.findByText(/结果未知/);
+      expect(button.hasAttribute("disabled")).toBe(true);
+      fireEvent.click(dlg.getByRole("button", { name: "刷新检测" }));
+      await waitFor(() => expect(button.hasAttribute("disabled")).toBe(false));
+      expect(perform).toHaveBeenCalledTimes(1);
+    } finally {
+      app.dispose();
+      fixture.dispose();
+    }
+  });
+
   it("keeps official links usable on older and restricted Hosts", async () => {
     const fixture = createFixtureClient({ script: false, latencyMs: 0 });
     const getNativeCliTools = vi
@@ -278,7 +691,65 @@ describe("SystemDoctorPage & Settings › System", () => {
       await within(dlg).findByText(/当前会话无权查看或修改/);
       fireEvent.click(within(dlg).getByRole("button", { name: "刷新检测" }));
       await within(dlg).findByText(/此 Host 暂不支持检测/);
-      expect(within(dlg).getAllByRole("button", { name: "官方指南" })).toHaveLength(NativeCliId.options.length);
+      expect(within(dlg).getAllByRole("button", { name: "官方指南" })).toHaveLength(NativeToolId.options.length);
+    } finally {
+      app.dispose();
+      fixture.dispose();
+    }
+  });
+
+  it("runs supported runtimes in parallel, continues after a verified failure and omits healthy or overridden entries", async () => {
+    const fixture = createFixtureClient({ script: false, latencyMs: 0 });
+    const report = await fixture.getSystemDoctor();
+    for (const rt of report.runtimes) {
+      rt.status = rt.id === "git" ? "ready" : "missing";
+      rt.source = rt.id === "uv" ? "override" : "missing";
+      rt.installable = rt.id !== "ffmpeg";
+    }
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const install = vi.fn<HostClient["installManagedRuntime"]>(async ({ runtimeId }) => {
+      await gate;
+      const runtime = report.runtimes.find((row) => row.id === runtimeId)!;
+      if (runtimeId === "bun") return { ok: false, message: "fixture failure", runtime };
+      runtime.status = "ready";
+      return { ok: true, message: "done", runtime };
+    });
+    const app = mountWithClient({ ...fixture, getSystemDoctor: async () => report, installManagedRuntime: install });
+    try {
+      const dlg = await openSystemSettings();
+      fireEvent.click(await within(dlg).findByRole("button", { name: "批量安装" }));
+      const picker = within(await screen.findByRole("dialog", { name: "批量安装" }));
+      expect(picker.getAllByRole("checkbox")).toHaveLength(3);
+      fireEvent.click(picker.getByRole("button", { name: "全选" }));
+      fireEvent.click(picker.getByRole("button", { name: "安装所选（3）" }));
+      await within(dlg).findByText("已处理 0/3 · 正在安装 3 项");
+      expect(install).toHaveBeenCalledTimes(3);
+      expect(dlg.querySelectorAll("[data-runtime] .spin").length).toBeGreaterThanOrEqual(3);
+      release();
+      await within(dlg).findByText("已就绪 2/3");
+      expect(install.mock.calls.map(([request]) => request.runtimeId)).toEqual(["bun", "rg", "jq"]);
+      expect(install.mock.calls.every(([request]) => request.ifNeeded)).toBe(true);
+      expect(within(dlg).getByText(/fixture failure/)).toBeTruthy();
+    } finally {
+      app.dispose();
+      fixture.dispose();
+    }
+  });
+
+  it("probes the bundled tools once on mount and runs a fresh check on request", async () => {
+    const fixture = createFixtureClient({ script: false, latencyMs: 0 });
+    const getSystemDoctor = vi.fn(fixture.getSystemDoctor.bind(fixture));
+    const app = mountWithClient({ ...fixture, getSystemDoctor }, undefined, true);
+    try {
+      const dlg = await openSystemSettings();
+      await within(dlg).findByText("v1.8.2");
+      expect(getSystemDoctor).toHaveBeenCalledTimes(1);
+      fireEvent.click(within(dlg).getByRole("button", { name: "刷新检测" }));
+      await waitFor(() => expect(getSystemDoctor).toHaveBeenCalledTimes(2));
+      expect(getSystemDoctor).toHaveBeenLastCalledWith(expect.objectContaining({ fresh: true }));
     } finally {
       app.dispose();
       fixture.dispose();
@@ -306,12 +777,19 @@ describe("SystemDoctorPage & Settings › System", () => {
     try {
       const dlg = await openSystemSettings();
 
-      // Wait for all 5 runtimes and environment facts to render
+      // Wait for the runtimes and environment facts to render
       await within(dlg).findByText("Windows DPAPI 保护");
       expect(within(dlg).getByText("Electron 内置 Node")).toBeTruthy();
       expect(within(dlg).getByText("120.0 GB")).toBeTruthy();
 
-      for (const id of ["bun", "uv", "rg", "git", "ffmpeg"]) {
+      for (const id of ["rg", "jq"]) {
+        const row = dlg.querySelector<HTMLElement>(`[data-setting="system.${id}"]`)!;
+        expect(within(row).getByText("内置随附")).toBeTruthy();
+        expect(within(row).queryByText("按需")).toBeNull();
+        expect(within(row).getByText(id === "jq" ? "v1.8.2" : "v14.1.1")).toBeTruthy();
+        expect(within(row).queryByRole("button", { name: "安装" })).toBeNull();
+      }
+      for (const id of ["bun", "uv", "rg", "jq", "git", "ffmpeg"]) {
         expect(dlg.querySelector(`[data-runtime="${id}"]`)).not.toBeNull();
       }
 
@@ -750,5 +1228,64 @@ describe("SystemDoctorPage & Settings › System", () => {
       app.dispose();
       fixture.dispose();
     }
+  });
+});
+
+describe("parallel installation", () => {
+  const items = ["a", "b", "c", "d", "e"].map((id) => ({ id }));
+  function mountBatch() {
+    const i18n = createI18n("zh-CN");
+    return renderHook((scope: object | null) => useInstallBatch(scope), {
+      initialProps: { host: "a" },
+      wrapper: ({ children }) => <I18nProvider i18n={i18n}>{children}</I18nProvider>,
+    });
+  }
+  it("limits concurrency, refills after a failure and drains admitted work on an unknown outcome", async () => {
+    const { result } = mountBatch();
+    const release = new Map<string, (outcome: InstallOutcome) => void>();
+    const start = vi.fn(({ id }: { id: string }) => new Promise<InstallOutcome>((resolve) => release.set(id, resolve)));
+    let done!: ReturnType<typeof result.current.run>;
+    act(() => {
+      done = result.current.run(items, start);
+    });
+    expect([...release.keys()]).toEqual(["a", "b", "c"]);
+    await act(async () => {
+      release.get("b")!("failed");
+    });
+    expect([...release.keys()]).toEqual(["a", "b", "c", "d"]);
+    await act(async () => {
+      release.get("d")!("stop");
+    });
+    expect(result.current.busy).toBe(true);
+    await act(async () => {
+      release.get("a")!("ready");
+      release.get("c")!("ready");
+      expect(await done).toEqual({ done: 2, total: 5 });
+    });
+    expect(start).toHaveBeenCalledTimes(4);
+    expect(result.current.busy).toBe(false);
+  });
+  it("discards the old queue when the operator switches Host", async () => {
+    const { result, rerender } = mountBatch();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const start = vi.fn(async () => {
+      await gate;
+      return "ready" as const;
+    });
+    let done!: ReturnType<typeof result.current.run>;
+    act(() => {
+      done = result.current.run(items, start);
+    });
+    rerender({ host: "b" });
+    await act(async () => {
+      release();
+      expect(await done).toBeUndefined();
+    });
+    expect(start).toHaveBeenCalledTimes(3);
+    expect(result.current.busy).toBe(false);
+    expect(result.current.progress).toBeUndefined();
   });
 });

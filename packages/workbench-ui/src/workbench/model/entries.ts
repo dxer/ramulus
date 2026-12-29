@@ -9,6 +9,7 @@ import {
   type Assignment,
   type AttachmentRef,
   approvalCommandSummary,
+  extractInlineRamulusReport,
   type FileDiff,
   type Item,
   type ItemOf,
@@ -20,6 +21,7 @@ import {
   type Turn,
   type TurnOrigin,
 } from "@ramulus/core";
+import { lexer } from "marked";
 import { stripMarkdownLine } from "../../markdown-extensions.ts";
 import { workbenchPerfEnd, workbenchPerfStart } from "../../perf-instrumentation.ts";
 import { effectiveSubagentStatus, resolveDelegationStatus } from "./child-status.ts";
@@ -157,6 +159,8 @@ export type Entry =
       reasoningCount: number;
       /** True while this segment is the active frontier of a running turn. */
       active: boolean;
+      /** This group immediately precedes the running or completed turn's trailing prose. */
+      precedesReply?: boolean;
       /** True while at least one step inside this segment is actively running/streaming. */
       live: boolean;
       /** Wall-clock seconds scoped strictly to this segment once settled (null while active or indeterminate). */
@@ -189,6 +193,7 @@ export type Entry =
       /** A standalone row always shows the detail. A group only shows it when expanded. */
       detailVisibleAbove?: boolean;
       detailProcessId?: string;
+      computerLive?: boolean;
       optimistic?: boolean;
     };
 
@@ -747,6 +752,52 @@ export function collapseCompletedWork(entries: readonly Entry[], activity: WorkA
   return result;
 }
 
+/** A worker's final answer and the Host's structured report arrive as separate items.
+ * Only remove content reproduced by the adjacent card. Never consume an example in
+ * the middle of a reply, an unfinished stream, or a different report. */
+function proseBeforeReport(
+  message: ItemOf<"agent_message">,
+  report: ItemOf<"agent_report">,
+): ItemOf<"agent_message"> | null {
+  const { text } = message;
+  if (
+    message.streaming ||
+    message.subagentId ||
+    message.computerLiveInputId ||
+    !report.assignmentId ||
+    message.turnId !== report.turnId ||
+    message.agentId !== report.agentId
+  )
+    return message;
+  const trimmed = text.trimEnd();
+  if (!/```ramulus-report\b/i.test(trimmed)) {
+    // Read-only workers can have their entire reply promoted to a summary by the Host.
+    return report.status === "done" &&
+      !report.findings.length &&
+      !report.artifacts.length &&
+      !report.nextAction &&
+      trimmed.trimStart() === report.summary
+      ? null
+      : message;
+  }
+  if (!trimmed.endsWith("```")) return message;
+  const normalized = trimmed.replace(/\r\n?/g, "\n");
+  const block = lexer(normalized).at(-1);
+  if (block?.type !== "code" || block.lang?.toLowerCase() !== "ramulus-report") return message;
+  const inline = extractInlineRamulusReport(block.raw);
+  if (
+    !inline ||
+    inline.status !== report.status ||
+    inline.summary !== report.summary ||
+    inline.nextAction !== report.nextAction ||
+    JSON.stringify(inline.findings) !== JSON.stringify(report.findings) ||
+    JSON.stringify(inline.artifacts) !== JSON.stringify(report.artifacts)
+  )
+    return message;
+  const prose = normalized.slice(0, -block.raw.length).trimEnd();
+  return prose ? { ...message, text: prose } : null;
+}
+
 export function buildTurnEntries(
   turn: Turn,
   items: Item[],
@@ -799,10 +850,13 @@ export function buildTurnEntries(
         });
         break;
       }
-      case "agent_message":
+      case "agent_message": {
         firstStepSeen = true;
-        raw.push({ k: "prose", id: it.id, item: it, foot: null });
+        const next = items[i + 1];
+        const item = turn.status === "completed" && next?.kind === "agent_report" ? proseBeforeReport(it, next) : it;
+        if (item) raw.push({ k: "prose", id: it.id, item, foot: null });
         break;
+      }
       case "reasoning": {
         const boundary = nextAgentBoundary(items, i);
         const endAt = boundary.at ?? (!it.streaming && !boundary.blockedBySteer ? turn.endedAt : null);
@@ -865,25 +919,21 @@ export function buildTurnEntries(
         // Coalesce sibling delegations of the same coordinationId within a turn even when
         // separated by silent work steps (tool/think/worktreeOp), while never merging across
         // prose, notes (e.g. Context compacted), reports, questions, approvals, or errors.
-        let matchIdx = -1;
+        // Grow the first card in place so later siblings never reorder earlier work.
+        let batch: Extract<Entry, { k: "delegation" }> | undefined;
         for (let j = raw.length - 1; j >= 0; j--) {
           const candidate = raw[j];
           if (!candidate) continue;
           if (candidate.k === "delegation" && candidate.items[0]?.coordinationId === it.coordinationId) {
-            matchIdx = j;
+            batch = candidate;
             break;
           }
           if (candidate.k !== "tool" && candidate.k !== "think" && candidate.k !== "worktreeOp") {
             break;
           }
         }
-        if (matchIdx >= 0) {
-          const existing = raw[matchIdx] as Extract<Entry, { k: "delegation" }>;
-          existing.items.push(it);
-          if (matchIdx < raw.length - 1) {
-            raw.splice(matchIdx, 1);
-            raw.push(existing);
-          }
+        if (batch) {
+          batch.items.push(it);
         } else {
           raw.push({ k: "delegation", id: it.id, items: [it] });
         }
@@ -1027,6 +1077,13 @@ export function buildTurnEntries(
     });
   }
 
+  // A split reply can span several messages. Keep the boundary on the
+  // original group even when a reader or pending work defers its summary.
+  if ((turn.status === "running" || turn.status === "completed") && out.at(-1)?.k === "prose") {
+    const previous = out.findLast((e) => e.k !== "prose");
+    if (previous?.k === "process") previous.precedesReply = true;
+  }
+
   if (turn.status === "running") {
     const reconciledKey = reconciledCommandId ? `opt-live:${reconciledCommandId}` : undefined;
     const activity = activityOf(items, turn);
@@ -1042,6 +1099,7 @@ export function buildTurnEntries(
       startedAt: effectiveStart,
       stats: statsOfItems(items),
       ...detailLocation,
+      ...(computerLive ? { computerLive } : {}),
     });
     if (postTurnMarkers.length > 0) out.push(...postTurnMarkers);
     return out;
@@ -1551,6 +1609,7 @@ export function sameEntry(a: Entry, b: Entry): boolean {
         a.turnId === o.turnId &&
         a.computerLive === o.computerLive &&
         a.active === o.active &&
+        a.precedesReply === o.precedesReply &&
         a.live === o.live &&
         a.seconds === o.seconds &&
         a.reasoningCount === o.reasoningCount &&
@@ -1611,6 +1670,7 @@ export function sameEntry(a: Entry, b: Entry): boolean {
         a.reconciledKey === o.reconciledKey &&
         a.detailVisibleAbove === o.detailVisibleAbove &&
         a.detailProcessId === o.detailProcessId &&
+        a.computerLive === o.computerLive &&
         a.reasoning?.id === o.reasoning?.id &&
         sameActivity(a.activity, o.activity) &&
         sameStats(a.stats, o.stats)

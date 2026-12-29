@@ -66,7 +66,11 @@ During a busy handoff the verified graphical client starts a temporary launcher 
 
 `@ramulus/host-service/ipc-endpoint` implements atomic local IPC endpoint publication across POSIX Unix domain sockets and Windows Named Pipes: servers bind a private sibling `.p<hex>` socket, publish via exclusive `link()` or liveness-proven single-syscall `rename()` (`ECONNREFUSED`/`ENOENT`/`ENOTSOCK` only; never collapsing timeouts or `EPERM` into dead), and never unlink the canonical socket path on `close()`. External launchers use `reclaimDeadUnixSocket()` to avoid unlinking live or indeterminate sockets.
 
+On Linux with both `PROOT_LOADER` and `PROOT_TMP_DIR`, emulated hard links can exceed the kernel socket path limit. The Agent CLI and both holders use the existing per-user short socket directories in `/tmp` even for shorter product homes. Keys stay in the product home. Before switching between direct and short paths, finish active work and let old holders exit. A new holder cannot adopt a process from a different endpoint.
+
 `@ramulus/host-service/pty-holder` and `@ramulus/host-service/pty-vt` define the versioned local IPC protocol, per-home `0o600` HMAC-SHA256 mutual authentication, `(hostId, dataEpoch)` timeline binding, pure-Node VT mode tracking/rehydration, and replay device-query sanitization for the independent PTY Execution Holder.
+
+`TerminalScrollback.replayChunks` tracks each frame in the original PTY stream. Restored modes contribute no cursor units. A filtered device query still advances the cursor so a reconnect between frames resumes at the correct character. After a PTY restart, a replay cursor beyond the new buffer resets the terminal modes and replays the retained output. A cursor equal to the end still yields no data.
 
 `@ramulus/host-service/agent-relay` defines the Phase 2 Agent Process Relay wire protocol and `RelayedAgentAckCursor` / `JsonLineItemAckFloor` so detached stdio Agent processes survive Host restarts and replay open streamed items whole from `keepFrom`.
 

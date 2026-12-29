@@ -72,6 +72,8 @@ import {
   decodeTerminalClientPacket,
   ExecutorBindingUpsertInput,
   ExecutorId,
+  type ExecutorInfo,
+  type ExecutorSetup,
   encodeTerminalDataPacket,
   encodeTerminalExitPacket,
   extendedSttModel,
@@ -115,12 +117,19 @@ import {
   McpMarketView,
   type McpOAuthStreamEvent,
   mayTrustDevice,
+  NATIVE_APK_MAX_BYTES,
+  NATIVE_FILE_MAX_BYTES,
+  NATIVE_PREVIEW_TYPE,
+  NATIVE_VIDEO_TYPE,
+  NativeApkRequest,
   NativeImportItemSpec,
   NativeInventorySource,
   NativeOperationKey,
   NativeRead,
   NativeRequest,
   NativeRoutes,
+  NativeUpload,
+  NativeUtility,
   NotificationClearInput,
   NotificationReadAllInput,
   NotificationRoutes,
@@ -171,6 +180,7 @@ import {
   SettingsTarget,
   SkillFileChange,
   type SlashCommandsStreamEvent,
+  SNAPSHOT_GROUPS,
   type SoftwareStreamEvent,
   StepUpVerifyInput,
   type StreamDelta,
@@ -279,6 +289,7 @@ import { checkCommandPolicy, checkRoutePolicy, emitHostAudit } from "./extension
 import { registerHistoryRoutes } from "./history-routes.ts";
 import type { HostInstance } from "./host.ts";
 import { hostPerfEnd, hostPerfStart } from "./perf-instrumentation.ts";
+import { previewDevice, videoDevice } from "./runtime/android-devices.ts";
 import { buildDoctorReport } from "./runtime/doctor.ts";
 import { inspectNativeCli } from "./runtime/native-cli.ts";
 import { inventory, readDevice } from "./runtime/native-devices.ts";
@@ -455,6 +466,30 @@ function executorGeneration(info: object) {
   }
   return n;
 }
+// Compute both projections from the authorized executor, after grant/Agent filtering.
+function executorSetup(info: ExecutorInfo): ExecutorSetup {
+  const details = {
+    id: info.id,
+    methods: info.auth?.methods,
+    environment: info.environment,
+    provenance: info.readiness.provenance,
+  };
+  const revision = createHash("sha256").update(JSON.stringify(details)).digest("base64url").slice(0, 20);
+  return { ...details, revision };
+}
+
+function deferExecutorSetup(info: ExecutorInfo): ExecutorInfo {
+  if (!info.auth?.methods.length && !info.environment && !info.readiness.provenance) return info;
+  const { environment: _environment, ...rest } = info;
+  const { provenance: _provenance, ...readiness } = info.readiness;
+  return {
+    ...rest,
+    readiness,
+    ...(info.auth ? { auth: { ...info.auth, methods: [] } } : {}),
+    deferredSetup: executorSetup(info).revision,
+  };
+}
+
 const changesResponseCache = new WeakMap<object, { body: string; etag: string }>();
 
 function isAlwaysVisibleAllWorkspaceEventJson(rawJson: string): boolean {
@@ -1614,7 +1649,11 @@ export function createApp(
     if (!strictSameOrigin(c)) return null;
     const session = verifyBrowser(c);
     if (!session) return null;
-    if ((c.req.method === "POST" || c.req.method === "PUT") && !isJson(c)) return null;
+    const upload =
+      (c.req.path === NativeRoutes.apk || c.req.path === NativeRoutes.upload) &&
+      c.req.method === "POST" &&
+      isMultipart(c);
+    if ((c.req.method === "POST" || c.req.method === "PUT") && !isJson(c) && !upload) return null;
     // Paired non-proxied loopback browsers (127.0.0.1 / localhost) are auto-elevated;
     // remote / LAN / proxied browsers require explicit 12-hour Step-Up verification.
     if (!isLoopback(c) && !auth.isStepUpElevated(session.id).elevated) return null;
@@ -1744,7 +1783,7 @@ export function createApp(
       if (allowOrigin !== undefined) c.header("access-control-allow-origin", allowOrigin);
       c.header(
         "access-control-expose-headers",
-        "x-ramulus-instance-id, x-ramulus-attachment-id, x-ramulus-host-id, x-ramulus-data-epoch, x-ramulus-seq, x-ramulus-tts-provider, x-ramulus-tts-voice, x-ramulus-mime, x-ramulus-variant, x-ramulus-relay-lite, x-ramulus-relay-metered, x-ramulus-initial-proof, server-timing, accept-ranges, content-range, content-length, etag",
+        "x-ramulus-instance-id, x-ramulus-attachment-id, x-ramulus-host-id, x-ramulus-data-epoch, x-ramulus-seq, x-ramulus-tts-provider, x-ramulus-tts-voice, x-ramulus-mime, x-ramulus-variant, x-ramulus-relay-lite, x-ramulus-relay-metered, x-ramulus-viewer-id, x-ramulus-initial-proof, server-timing, accept-ranges, content-range, content-length, etag",
       );
     }
     c.header("x-ramulus-host-id", host.hostId);
@@ -2133,6 +2172,9 @@ export function createApp(
     c.header("cache-control", "no-store");
     const proof = host.identity.prove(nonce.data);
     const authorization = c.req.header("authorization");
+    // A direct client can overlap a cold conversation with the authenticated
+    // snapshot only when the Host also identifies the process serving the tail.
+    if (!relay && authorization === undefined) c.header("x-ramulus-instance-id", proof.instanceId);
     let payload: object = proof;
     if (authorization !== undefined) {
       const headerHost = c.req.header("x-ramulus-host");
@@ -3142,6 +3184,7 @@ export function createApp(
     const reportProjection = c.req.query("reports") === "all" ? "all" : "latest";
     const compact = c.req.query("compact") === "1" || c.req.query("compact") === "true";
     const deferHeavy = c.req.query("deferHeavy") === "1" || c.req.query("deferHeavy") === "true";
+    const deferSetup = compact && deferHeavy && c.req.query("deferSetup") === "1";
     const archivedLimitRaw = c.req.query("archivedLimit");
     const archivedLimitParsed = archivedLimitRaw === undefined ? 200 : Number.parseInt(archivedLimitRaw, 10);
     const archivedLimit = Number.isFinite(archivedLimitParsed) ? Math.max(0, Math.min(200, archivedLimitParsed)) : 200;
@@ -3152,7 +3195,7 @@ export function createApp(
         : companionPrincipal
           ? `companion:${companionPrincipal.companionId}:${companionPrincipal.turnId}:${companionPrincipal.role}:${isCompanionPrincipalReadOnly(companionPrincipal) ? "ro" : "rw"}`
           : "full";
-    const scopeKey = `${reportProjection}:${compact ? "compact" : "full"}:${deferHeavy ? "defer" : "all"}:${archivedLimit}:${principalKey}`;
+    const scopeKey = `${reportProjection}:${compact ? "compact" : "full"}:${deferHeavy ? "defer" : "all"}:${archivedLimit}:${deferSetup ? "lazy" : "inline"}:${principalKey}`;
     const contentVersion = snapshotContentVersion();
     const seq = repo.lastSeq();
     const now = Date.now();
@@ -3239,7 +3282,10 @@ export function createApp(
             if (payload.companionDefaults?.workerModel) keepModelIds.add(payload.companionDefaults.workerModel);
             payload = {
               ...payload,
-              executors: payload.executors.map((exec) => projectCompactExecutor(exec, keepModelIds)),
+              executors: payload.executors.map((exec) => {
+                const projected = projectCompactExecutor(exec, keepModelIds);
+                return deferSetup ? deferExecutorSetup(projected) : projected;
+              }),
               agents: payload.agents.map((agent) => projectCompactSnapshotAgent(agent)),
             };
           }
@@ -3318,7 +3364,13 @@ export function createApp(
         : companionPrincipal
           ? `companion:${companionPrincipal.companionId}:${companionPrincipal.turnId}:${companionPrincipal.role}:${isCompanionPrincipalReadOnly(companionPrincipal) ? "ro" : "rw"}`
           : "full";
-    const scopeKey = `${reportProjection}:${principalKey}`;
+    const selection = c.req.query("groups");
+    const requested = selection?.split(",");
+    const setup = selection === "setup";
+    const groups = SNAPSHOT_GROUPS.filter((group) => !requested || requested.includes(group));
+    if (!setup && (!groups.length || (requested && groups.length !== requested.length)))
+      return fail(c, 400, "invalid_input", "Invalid snapshot groups");
+    const scopeKey = `${reportProjection}:${setup ? "setup" : groups.join(",")}:${principalKey}`;
     const contentVersion = snapshotContentVersion();
     const now = Date.now();
     let cached = deferredCache.get(scopeKey);
@@ -3335,6 +3387,13 @@ export function createApp(
         const buildPromise = Promise.resolve().then(() => {
           const snapshot = host.snapshot(reportProjection, {
             onlyDeferred: grant || ap || companionPrincipal ? "scoped" : "operator",
+            groups: setup
+              ? "setup"
+              : groups.filter(
+                  (group) =>
+                    group !== "accounts" ||
+                    (!ap && !companionPrincipal && (!grant || grant.capabilities.includes("admin"))),
+                ),
           });
           const scoped = grant
             ? scopeSnapshot(host, grant, snapshot)
@@ -3359,17 +3418,26 @@ export function createApp(
             scoped !== snapshot && reportProjection === "latest"
               ? projectAgentReports(scoped.reports ?? [], scoped.assignments ?? [])
               : (scoped.reports ?? []);
-          const deferredPayload = {
-            library: scoped.library ?? [],
-            reports,
-            runs: scoped.runs ?? [],
-            vaultCredentials: scoped.vaultCredentials ?? [],
-            agentProfiles: scoped.agentProfiles ?? [],
-            executorBindings: scoped.executorBindings ?? [],
-            accountPools: scoped.accountPools ?? [],
-            specs: scoped.specs ?? [],
-            notifications: scoped.notifications ?? [],
-          };
+          const deferredPayload = setup
+            ? scoped.executors.map(executorSetup)
+            : {
+                ...(groups.includes("library") ? { library: scoped.library ?? [] } : {}),
+                ...(groups.includes("activity") ? { reports, runs: scoped.runs ?? [] } : {}),
+                ...(groups.includes("accounts")
+                  ? {
+                      vaultCredentials: scoped.vaultCredentials ?? [],
+                      agentProfiles: scoped.agentProfiles ?? [],
+                      executorBindings: scoped.executorBindings ?? [],
+                      accountPools: scoped.accountPools ?? [],
+                    }
+                  : {}),
+                ...(groups.includes("activity")
+                  ? {
+                      specs: scoped.specs ?? [],
+                      notifications: scoped.notifications ?? [],
+                    }
+                  : {}),
+              };
           const body = Buffer.from(JSON.stringify(deferredPayload), "utf8");
           const etag = `W/"${createHash("sha256").update(body).digest("base64url").slice(0, 20)}"`;
           const built: DeferredSlicesCacheEntry = {
@@ -5831,7 +5899,7 @@ export function createApp(
     const agent = agentPrincipalOf(c);
     const companion = companionPrincipalOf(c);
     if (companion)
-      return c.json(visibleReports(reports, (id) => host.agentAccess.companionAgentVisible(companion, id)));
+      return c.json(reports.filter((report) => host.agentAccess.companionReportVisible(companion, report)));
     if (device) return c.json(visibleReports(reports, (id) => visibleAgent(host, device, id)));
     if (agent)
       return c.json(visibleReports(reports, (id) => host.agentAccess.agentVisible(agent, id), agent.rootAgentId));
@@ -5970,6 +6038,8 @@ export function createApp(
     const cliOpts = host.cliInstallOptions();
     const report = await buildDoctorReport({
       runtimeManager: host.runtimeManager,
+      // Older clients strictly decode the original runtime IDs in both rows and checks.
+      legacyRuntimes: c.req.query("catalog") !== "2",
       dataDir: host.config.dataDir,
       vaultSecurityLevel: host.vault.securityLevel,
       profileCatalog: host.profileCatalog,
@@ -6198,13 +6268,22 @@ export function createApp(
   });
   app.get(SystemDoctorRoutes.nativeCli, async (c) => {
     c.header("cache-control", "no-store");
-    const env = host.runtimeManager.resolveEnv();
+    // Distinguish commands available only through the SDK fallback.
+    const env = host.runtimeManager.resolveEnv(undefined, { includeAndroidSdk: false });
     const ops = nativeOperations(host.runtimeManager);
+    // Older SDKs strictly decode the known ids, including active installs.
+    const extended = c.req.query("catalog") === "2";
+    const report = await inspectNativeCli(env, host.libraryCatalog.listSkills(), process.platform, extended);
+    const installation = ops.installation();
     return c.json({
-      ...(await inspectNativeCli(env, host.libraryCatalog.listSkills())),
+      ...report,
       instance: ops.instance,
-      plans: installPlans(env),
-      installation: ops.installation(),
+      plans: installPlans(env, process.platform, process.arch, extended),
+      ...(extended ? { batchInstall: true } : {}),
+      installation:
+        extended || (installation?.installing !== "batch" && !NativeUtility.safeParse(installation?.installing).success)
+          ? installation
+          : undefined,
     });
   });
   app.get(NativeRoutes.inventory, async (c) => {
@@ -6220,13 +6299,23 @@ export function createApp(
     const parsed = NativeRead.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return fail(c, 400, "bad_request", "Invalid device read");
     try {
-      const output = await readDevice(
-        host.runtimeManager.resolveEnv(),
-        parsed.data,
-        c.req.raw.signal,
-        nativeOperations(host.runtimeManager).screens,
-      );
-      if (output.bytes) {
+      const env = host.runtimeManager.resolveEnv();
+      const screens = nativeOperations(host.runtimeManager).screens;
+      if (parsed.data.kind === "video") {
+        const frames = await videoDevice(env, parsed.data, c.req.raw.signal, screens);
+        c.header("content-type", NATIVE_VIDEO_TYPE);
+        c.header("cache-control", "no-store, no-transform");
+        return c.body(frames);
+      }
+      if (parsed.data.kind === "preview") {
+        const frames = await previewDevice(env, parsed.data.id, c.req.raw.signal, screens);
+        c.header("content-type", NATIVE_PREVIEW_TYPE);
+        return c.body(frames);
+      }
+      const output = await readDevice(env, parsed.data, c.req.raw.signal, screens);
+      if ("missingArtwork" in output) return c.body(null, 204);
+      if ("apps" in output || "snapshots" in output || "files" in output) return c.json(output);
+      if ("bytes" in output) {
         const digest = createHash("sha256").update(output.bytes).digest("hex");
         if (parsed.data.kind === "screen" && parsed.data.previous === digest) return c.body(null, 204);
         c.header("etag", `"${digest}"`);
@@ -6237,6 +6326,64 @@ export function createApp(
     } catch {
       return fail(c, 409, "device_unavailable", "Device unavailable");
     }
+  });
+  app.post(NativeRoutes.cancelUpload, limitBody(CONTROL_BODY_BYTES), async (c) => {
+    c.header("cache-control", "no-store");
+    const key = NativeOperationKey.safeParse(await c.req.json().catch(() => null));
+    if (!key.success) return fail(c, 400, "bad_request", "Invalid upload key");
+    return c.json(nativeOperations(host.runtimeManager).cancelUpload(key.data));
+  });
+  app.post(NativeRoutes.upload, limitBody(NATIVE_FILE_MAX_BYTES + 4096), async (c) => {
+    c.header("cache-control", "no-store");
+    const form = isMultipart(c) ? await c.req.formData().catch(() => null) : null;
+    const metadata = form?.get("request");
+    const file = form?.get("file");
+    if (
+      typeof metadata !== "string" ||
+      metadata.length > 4096 ||
+      !file ||
+      typeof file === "string" ||
+      file.size > NATIVE_FILE_MAX_BYTES
+    )
+      return fail(c, 400, "bad_request", "Invalid device file");
+    let raw: unknown;
+    try {
+      raw = JSON.parse(metadata);
+    } catch {
+      return fail(c, 400, "bad_request", "Invalid upload request");
+    }
+    const parsed = NativeUpload.safeParse(raw);
+    if (!parsed.success) return fail(c, 400, "bad_request", "Invalid device file target");
+    const bytes = Buffer.from(await file.arrayBuffer());
+    if (c.req.raw.signal.aborted) return fail(c, 400, "bad_request", "Interrupted upload");
+    return c.json(nativeOperations(host.runtimeManager).upload(parsed.data, bytes, host.runtimeManager.resolveEnv()));
+  });
+  app.post(NativeRoutes.apk, limitBody(NATIVE_APK_MAX_BYTES + 4096), async (c) => {
+    c.header("cache-control", "no-store");
+    const form = isMultipart(c) ? await c.req.formData().catch(() => null) : null;
+    const metadata = form?.get("request");
+    const file = form?.get("apk");
+    if (
+      typeof metadata !== "string" ||
+      metadata.length > CONTROL_BODY_BYTES ||
+      !file ||
+      typeof file === "string" ||
+      file.size < 4 ||
+      file.size > NATIVE_APK_MAX_BYTES
+    )
+      return fail(c, 400, "bad_request", "Invalid APK upload");
+    let input: unknown;
+    try {
+      input = JSON.parse(metadata);
+    } catch {
+      return fail(c, 400, "bad_request", "Invalid APK request");
+    }
+    const parsed = NativeApkRequest.safeParse(input);
+    if (!parsed.success || !parsed.data.id.startsWith("android:"))
+      return fail(c, 400, "bad_request", "Invalid APK target");
+    const bytes = Buffer.from(await file.arrayBuffer());
+    if (bytes.readUInt32BE(0) !== 0x504b0304) return fail(c, 400, "bad_request", "Invalid APK");
+    return c.json(nativeOperations(host.runtimeManager).apk(parsed.data, bytes, host.runtimeManager.resolveEnv()));
   });
   app.post(NativeRoutes.perform, limitBody(CONTROL_BODY_BYTES), async (c) => {
     c.header("cache-control", "no-store");
@@ -6297,6 +6444,7 @@ export function createApp(
     const storedAgent = repo.agent(id);
     if (!storedAgent || !allowedWorkspace(c, host, storedAgent.workspaceId))
       return fail(c, 404, "not_found", "Agent not found");
+    if (!relay && grantOf(c)) c.header("x-ramulus-instance-id", host.identity.identity.instanceId);
     const scopedAgent = !!(agentPrincipalOf(c) || companionPrincipalOf(c));
     const agent = scopedAgent ? agentWithoutAccounts(storedAgent) : storedAgent;
     const aroundRaw = c.req.query("aroundTurn");

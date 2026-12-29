@@ -48,6 +48,7 @@ import {
   useActiveSpeechState,
 } from "../workbench/voice-player.ts";
 import { notifyVoiceStatusUpdated } from "../workbench/voice-stt-router.ts";
+import { BatchInstall } from "./BatchInstall.tsx";
 import { HostPicker, PageHead, Row, Seg, SetSection } from "./controls.tsx";
 import type { SettingPageId } from "./registry.ts";
 import { type CloudSttDraftSnapshot, VoiceCloudSttPanel } from "./VoiceCloudSttPanel.tsx";
@@ -142,8 +143,10 @@ export function VoiceSettingsPage({
   const setHostKey = setControlledHostKey ?? setLocalHostKey;
   const activeSource = sources?.find((s) => s.key === hostKey) ?? sources?.[0];
   const effectiveKey = activeSource?.key ?? "local";
-  const targetClient = api.host.directory?.clientForHost?.(effectiveKey) ?? api.host.client;
-  const available = typeof targetClient.getVoiceStatus === "function";
+  const selectedClient = api.host.directory?.clientForHost?.(effectiveKey);
+  const targetClient = selectedClient ?? api.host.client;
+  const available =
+    (!activeSource || activeSource.local || !!selectedClient) && typeof targetClient.getVoiceStatus === "function";
 
   const activeClient = useRef(targetClient);
   activeClient.current = targetClient;
@@ -326,7 +329,7 @@ export function VoiceSettingsPage({
 
   const loadStatus = useCallback(
     async (silent = false) => {
-      if (!targetClient.getVoiceStatus) {
+      if (!available || !targetClient.getVoiceStatus) {
         setLoading(false);
         return;
       }
@@ -363,7 +366,7 @@ export function VoiceSettingsPage({
         }
       }
     },
-    [api.host.resources, reconcileTrackedBackgroundTasks, targetClient, voiceCacheKey],
+    [api.host.resources, reconcileTrackedBackgroundTasks, targetClient, voiceCacheKey, available],
   );
 
   useEffect(() => {
@@ -418,7 +421,11 @@ export function VoiceSettingsPage({
 
   const config = status?.config ?? VoiceConfig.parse({});
 
-  const canEdit = !readOnly && !grantReadOnly;
+  const canEdit =
+    available &&
+    !readOnly &&
+    !grantReadOnly &&
+    (!activeSource || (activeSource.enabled && activeSource.connection === "live"));
 
   const patchConfig = async (patch: VoiceConfigUpdate, key: string, activeModelName?: string) => {
     if (!targetClient.updateVoiceConfig || !canEdit) return false;
@@ -502,7 +509,7 @@ export function VoiceSettingsPage({
     }
   };
 
-  const handleDownload = async (model: VoiceModel) => {
+  const handleDownload = async (model: VoiceModel, batch = false) => {
     if (!canEdit || isDownloading(model) || model.installed) return;
     const stt = "engine" in model;
     const kind = stt ? "stt" : "tts";
@@ -534,7 +541,7 @@ export function VoiceSettingsPage({
       });
       if (updated.downloading && !updated.installed) {
         tracked.set(`${kind}:${model.id}`, { kind, label });
-        api.overlays.toast(t("voice.downloadStarted", { name: label }), { kind: "info" });
+        if (!batch) api.overlays.toast(t("voice.downloadStarted", { name: label }), { kind: "info" });
       } else if (updated.installed) {
         api.overlays.toast(t("voice.downloadDone", { name: label }), { kind: "ok" });
       } else if (updated.error) {
@@ -546,7 +553,35 @@ export function VoiceSettingsPage({
       setRequests((prev) => new Map(prev).set(model.id, { error: reason }));
       api.overlays.toast(t("voice.downloadFailed", { name: label, message: reason }), { kind: "err" });
     }
-    void loadStatus(true);
+    if (!batch) void loadStatus(true);
+  };
+
+  const downloadChoices =
+    status && canEdit
+      ? [...status.models, ...status.ttsModels].flatMap((model) => {
+          const stt = "engine" in model;
+          if (
+            model.installed ||
+            isDownloading(model) ||
+            !(stt ? targetClient.downloadVoiceModel : targetClient.downloadTtsModel)
+          )
+            return [];
+          return [
+            {
+              id: model.id,
+              title: stt ? t(`voice.model.${model.id}.name`) : t(`voice.ttsModel.${model.id}.name`),
+              group: t(stt ? "voice.sttSection" : "voice.ttsLocalModels"),
+              detail: formatModelSize(model.sizeMb, !stt && model.kind === "qwen_mlx"),
+              model,
+            },
+          ];
+        })
+      : [];
+  const downloadSelected = async (selected: typeof downloadChoices) => {
+    const tracked = trackedTasksRef.current;
+    await Promise.all(selected.map(({ model }) => handleDownload(model, true)));
+    if (mountedRef.current && targetClient === activeClient.current && tracked === trackedTasksRef.current)
+      void loadStatus(true);
   };
 
   const handleSetActive = async (model: LocalSttModelStatus) => {
@@ -743,7 +778,7 @@ export function VoiceSettingsPage({
   const sttReady = Boolean(activeSttModel && sttEngineReady);
   const sttTestReady = isCloudMode ? Boolean(status?.cloudStt?.ready) : sttReady;
 
-  // Resolve current TTS labels cleanly for Ramulus menu pickers
+  // Resolve current TTS labels cleanly for the summary and Ramulus menu pickers.
   const clampedRate = Number(Math.min(1.75, Math.max(0.75, config.ttsRate)).toFixed(2));
 
   const activeEdgeVoicePreset = EDGE_TTS_VOICES.find((v) => v.id === config.ttsEdgeVoice) ?? EDGE_TTS_VOICES[0];
@@ -920,7 +955,17 @@ export function VoiceSettingsPage({
       <PageHead
         title={t("voice.title")}
         lead={t("voice.lead")}
-        actions={<HostPicker sources={sources} value={effectiveKey} onChange={setHostKey} />}
+        actions={
+          <>
+            <BatchInstall
+              downloadOnly
+              scope={voiceCacheKey + config.mirror}
+              choices={downloadChoices}
+              onSubmit={(items) => void downloadSelected(items)}
+            />
+            <HostPicker sources={sources} value={effectiveKey} onChange={setHostKey} />
+          </>
+        }
       />
 
       {!available ? (
@@ -1198,7 +1243,7 @@ export function VoiceSettingsPage({
                                 <button
                                   type="button"
                                   className={`btn sm${isGuidedInstall ? " primary" : ""}`}
-                                  disabled={!canEdit || isBusyDownloading}
+                                  disabled={!canEdit || !targetClient.downloadVoiceModel || isBusyDownloading}
                                   onClick={() => void handleDownload(model)}
                                 >
                                   {isBusyDownloading ? <span className="spin" /> : <Icon name="download" cls="xs" />}
@@ -1572,7 +1617,7 @@ export function VoiceSettingsPage({
                                 <button
                                   type="button"
                                   className={`btn sm${isGuidedTtsInstall ? " primary" : ""}`}
-                                  disabled={!canEdit || isBusyDownloading}
+                                  disabled={!canEdit || !targetClient.downloadTtsModel || isBusyDownloading}
                                   onClick={() => void handleDownload(model)}
                                 >
                                   {isBusyDownloading ? <span className="spin" /> : <Icon name="download" cls="xs" />}

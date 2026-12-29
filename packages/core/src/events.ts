@@ -183,6 +183,23 @@ export const SnapshotDeferredSlices = z.object({
 });
 export type SnapshotDeferredSlices = z.infer<typeof SnapshotDeferredSlices>;
 
+/** Optional groups on the deferred route. A Host without selection support sends all groups. */
+export const SNAPSHOT_GROUPS = ["activity", "accounts", "library"] as const;
+export type SnapshotGroup = (typeof SNAPSHOT_GROUPS)[number];
+export const SnapshotDeferredPart = SnapshotDeferredSlices.partial();
+export type SnapshotDeferredPart = z.infer<typeof SnapshotDeferredPart>;
+
+export function hasSnapshotGroup(part: SnapshotDeferredPart, group: SnapshotGroup): boolean {
+  switch (group) {
+    case "activity":
+      return !!(part.reports && part.runs && part.specs && part.notifications);
+    case "accounts":
+      return !!(part.vaultCredentials && part.agentProfiles && part.executorBindings);
+    case "library":
+      return !!part.library;
+  }
+}
+
 /** Full model catalogs for all executors, fetched lazily when pickers or settings views need the complete list. */
 export const ExecutorModelsCatalog = z.object({
   catalogs: z
@@ -230,6 +247,8 @@ export type Conversation = z.infer<typeof Conversation>;
 export const ToolOutputChunk = z.object({
   itemId: Id,
   offset: z.number().int().nonnegative(),
+  /** Exclusive byte cursor in the original output. Older Hosts omit this field. */
+  nextOffset: z.number().int().nonnegative().optional(),
   text: z.string(),
   totalBytes: z.number().int().nonnegative(),
   hasMore: z.boolean(),
@@ -685,6 +704,8 @@ export const TerminalInfo = z.object({
   exitCode: z.number().int().nullable(),
   cols: z.number().int().positive().optional(),
   rows: z.number().int().positive().optional(),
+  /** PTY restart count. A replay cursor is valid only within the same terminal generation. */
+  generation: z.number().int().nonnegative().optional(),
   cursor: z.number().int().nonnegative().optional(),
   activity: TerminalActivity.nullable().optional(),
   createdAt: z.number().int().optional(),
@@ -703,6 +724,8 @@ export const TerminalBuffer = z.object({
 export type TerminalBuffer = z.infer<typeof TerminalBuffer>;
 
 export const TerminalStreamTicket = z.object({
+  /** Every replay frame carries an exact cursor into the raw PTY stream. */
+  rawReplayCursors: z.boolean().optional(),
   ticket: z.string(),
   expiresAt: z.number(),
   wsPath: z.string(),

@@ -60,7 +60,7 @@ import {
   readDraftAccount,
   type StashedNewDraft,
 } from "./draft-store.ts";
-import { createGroup, type Group, restoreGroup } from "./layout.ts";
+import { createGroup, type Group, panes, replaceKey, restoreGroup } from "./layout.ts";
 import {
   defaultShortcutPrefs,
   primaryChord,
@@ -580,6 +580,7 @@ export interface Prefs {
   workbenchView: WorkbenchView | null;
   /** Close Workbench conversation tabs when their Agent is archived. */
   closeTabsOnArchive: boolean;
+  autoExpandToolGroups: boolean;
   collapseCompletedWork: boolean;
   /** Default action of the send key while an Agent is running (Settings › General). */
   sendBusy: BusySend;
@@ -1116,6 +1117,7 @@ export function defaultPrefs(nativeGlass = false): Prefs {
     tabRows: 2,
     workbenchView: null,
     closeTabsOnArchive: true,
+    autoExpandToolGroups: false,
     collapseCompletedWork: true,
     sendBusy: "steer",
     sendKey: "enter",
@@ -1311,6 +1313,7 @@ export const SYNCED_PREF_KEYS = [
   "sidebarOrder",
   "sendBusy",
   "closeTabsOnArchive",
+  "autoExpandToolGroups",
   "collapseCompletedWork",
   "composer",
   "editor",
@@ -1425,6 +1428,8 @@ export function sanitizePrefs(raw: unknown, fallback: Prefs = defaultPrefs()): P
           : null,
     tabRows: p.tabRows === 1 || p.tabRows === 2 || p.tabRows === 3 ? p.tabRows : fallback.tabRows,
     closeTabsOnArchive: typeof p.closeTabsOnArchive === "boolean" ? p.closeTabsOnArchive : fallback.closeTabsOnArchive,
+    autoExpandToolGroups:
+      typeof p.autoExpandToolGroups === "boolean" ? p.autoExpandToolGroups : fallback.autoExpandToolGroups,
     collapseCompletedWork:
       typeof p.collapseCompletedWork === "boolean" ? p.collapseCompletedWork : fallback.collapseCompletedWork,
     sendBusy,
@@ -1554,6 +1559,7 @@ export function extractSyncedPrefs(
     typography: portableTypography,
     rail: portableRail,
     sidebarOrder: extractPortableSidebarOrder(prefs.sidebarOrder, scope),
+    autoExpandToolGroups: prefs.autoExpandToolGroups,
     collapseCompletedWork: prefs.collapseCompletedWork,
     sendBusy: prefs.sendBusy,
     closeTabsOnArchive: prefs.closeTabsOnArchive,
@@ -1704,6 +1710,8 @@ export function applySyncedPrefs(local: Prefs, doc: UserPreferencesDocument, sco
     typography: mergedTypography,
     rail: mergedRail,
     sidebarOrder: mergedSidebarOrder,
+    autoExpandToolGroups:
+      raw.autoExpandToolGroups !== undefined ? incoming.autoExpandToolGroups : local.autoExpandToolGroups,
     collapseCompletedWork:
       raw.collapseCompletedWork !== undefined ? incoming.collapseCompletedWork : local.collapseCompletedWork,
     sendBusy: raw.sendBusy !== undefined ? incoming.sendBusy : local.sendBusy,
@@ -2088,7 +2096,17 @@ function mergePersistedUiState(persisted: Partial<UiState> | null, current: UiSt
   const groups = Object.fromEntries(
     Object.entries(rawGroups).flatMap(([scope, raw]) => {
       if (scope === "goals" || scope === "wiki") return [];
-      const group = restoreGroup(raw);
+      let group = restoreGroup(raw);
+      // Older clients could seed a new Companion's group with the primary
+      // thread before its catalog update arrived. Preserve panes and drafts.
+      if (group && scope.startsWith("companion@") && scope !== "companion@-") {
+        const owner = `companion-talk:${scope.slice("companion@".length)}`;
+        for (const pane of panes(group.root)) {
+          for (const tab of pane.tabs) {
+            if (tab.startsWith("companion-talk:") && tab !== owner) group = replaceKey(group, tab, owner);
+          }
+        }
+      }
       return group ? [[scope, group] as const] : [];
     }),
   );

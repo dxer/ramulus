@@ -6,6 +6,26 @@
 
 对于 Android 设备，[ADB 设备模块](src/runtime/android-devices.ts) 在每次截图、读取日志或发送手势前都会核对序列号和传输 ID。设备重新连接后，如果传输 ID 发生变化，请重新选择设备。只有模拟器控制台命令单独使用序列号。[@Arvindvincentz](https://github.com/Arvindvincentz) 是 [#365](https://github.com/ramulus-ai/ramulus/pull/365) 中提出的 Android 投屏与控制流程的共同作者。Host 使用 [#475](https://github.com/ramulus-ai/ramulus/pull/475) 引入的统一实现。
 
+对于 macOS 本地 Android 模拟器，仅管理会话可以发起 `video` 读取。Host 核实 ADB 传输、控制台名称和屏幕尺寸，每个目标共享一个原生编码器，最多同时支持四个视频源和八次读取（含续期）。新接入或恢复的读者从关键帧开始。当一次管道读取独占一个完整数据包时，Host 会校验包头并直接写入方向标记，再分发给读者。Host 会合并收到关键帧后 200 毫秒内的请求。到期时，若仍有可接收画面的读者在等待或屏幕方向尚未更新，就主动请求关键帧。静止画面也能及时显示。最后一个读者离开时释放编码进程。仅在共享内存原本不存在且由本次会话启动采集时，才会复核设备身份并请求控制台停止。共享对象归模拟器所有，关机后仍可能保留。
+
+首次查询屏幕尺寸时一并确认 `ro.hardware.egl` 为 `emulation`。客户机使用 ANGLE 或图形后端无法识别时，启用图像预览，避免启动共享内存采集导致模拟器崩溃。
+
+播放期间，屏幕检查超过 1.8 秒时，Host 暂停转发画面，实时通道也暂停接收新的触控操作，仍允许取消已按下的触点。Host 保留原编码器，同一次查询最多等待 3 秒。若屏幕原始尺寸仍然匹配，就按已确认的方向从新关键帧恢复播放。检查失败、尺寸改变或超时都会关闭视频流。启动和释放时的检查时限保持不变。订阅本地 Node 诊断通道 `ramulus.device.video` 可观察检查延迟、恢复和停止原因，消息不含设备标识、画面数据或命令输出。
+
+播放视频时，Host 可以在已验证的 ADB 传输上保留一条输入通道。命令使用固定程序和经过校验的参数。每次输入前，Host 都会在同一通道上确认连接仍然有效，发送后等待序号匹配的回执。发送后中断时，结果记为未知，原操作不会重发。通道尚未就绪时，常规命令会重新核实设备。最后一个视频读者离开时关闭输入通道。
+
+预览时，Host 核对所选 Android 设备，每次抓屏都绑定到已验证的 ADB 传输 ID。最多同时服务四个预览，每个预览同一时间只抓一帧。画面不变时降低 JPEG 采样频率，静止后补一帧 PNG。每分钟重新发起一次读取并核对权限和设备身份，取消读取会中止当前抓屏。拖动时单个触点占用对应的 Android 传输，三秒未更新后由 Host 取消。发送非 ASCII 文本前，Host 再次核对模拟器当前输入法，仅向当前 Android 用户的 ADB Keyboard 包发送文本。Host 不会安装或切换输入法，也不会读取剪贴板。
+
+读取 Android 图标或临时缩略图前，Host 会核实已安装的应用或 AVD 快照。文件传输仅限模拟器主用户下载目录内的普通文件。Host 先将上传内容写入临时文件，移动前后均校验 SHA-256，提交前可取消。响应丢失时应核对原回执。
+
+Host 发现兼容的本地 SDK 镜像后，用 `avdmanager` 创建全新设备。复制配置、改名和删除要求设备已关机、配置位于指定的 AVD 主目录且没有硬件锁。操作后重新核实设备清单。用户明确选择安装镜像后才调用 `sdkmanager`，许可证由操作员自行确认。
+
+执行应用操作前，Host 重新核对所选设备连接与用户安装的应用清单。Android 应用命令限定为当前用户。APK 经仅供管理会话使用的多部分表单接口上传，安装结束后移除私有临时文件。输入和上传回执只记录请求摘要，操作共用设备锁。Android 重启要求核实模拟器名称并确认启动标识已变化。清空数据需要虚拟设备已关机且名称相符。清空后 Android 会启动，iOS 模拟器保持关机。
+
+应用清单可包含 Android 构建号与启动器名称，或 iOS 应用名称与版本。Android 仅额外查询一次启动器来读取可用名称。安装了 Android SDK Build Tools 时，用户可选择安装后打开。Host 通过 `aapt2` 读取安装成功的 APK 包名，启动前复核设备上的应用，单独记录启动结果。粘贴设备剪贴板只发送按键事件，不读取剪贴板内容。
+
+执行快照命令前，Host 校验 Android 连接和模拟器控制台返回的名称。Host 拒绝重名快照，保存和删除后复查列表，恢复后核实当前快照名称。控制台响应丢失时，操作结果保持未知，Host 不会重试该操作。
+
 在 macOS 上，Host 使用 Xcode 的 simctl 发现模拟器、管理开关机、读取日志，并提供备用截图路径。仅在读取画面时复用同一 Xcode 和设备集下已启动的 iOS 目标清单，最长 30 秒。每次截图仍需目标 UDID 对应的设备在线。输入前重新确认启动状态，使用可选的第三方工具 AXe。安装程序校验固定版本 AXe 2.3.0 通用包的摘要和发布者签名，通过后在私有命令目录中创建链接，不覆盖同名工具。使用自定义设备集时，两个工具都明确使用 `SIMULATOR_DEVICE_SET_PATH` 指定的绝对路径。Host 核对唯一活动屏幕和像素尺寸，将坐标转换为逻辑点，并将输入绑定到屏幕的编号与 UUID。回执仅确认操作已发出。丢失回执时禁止重放。
 
 选择模拟器后可复用经签名核验的 AXe 进程，按需截图并发送输入。每个 Host 最多保留两条管道，按可执行文件身份、Xcode、设备集和 UDID 隔离。每条管道同时只处理一条命令，闲置八秒后关闭。两次读取之间不会抓屏。对未旋转的单屏设备，抓屏前后核对屏幕身份。旋转后显式指定屏幕编号和 UUID。Host 校验返回的尺寸与 PNG 文件头，读取失败时改用 simctl。输入前始终重新核实已启动的 UDID，操作失败或结果未知时不会重放。
@@ -13,6 +33,12 @@
 在支持的系统上，Host 将官方 Android CLI 安装到 `runtimes/native/bin`，或使用 WinGet。SDK 组件通过 Android CLI 或 sdkmanager 安装，GitHub CLI 通过 Homebrew 或 WinGet 安装。Android 组合安装跳过已有命令，逐项验证新安装的组件。Host 子进程会在现有 PATH 之后查找所选 SDK 的 `platform-tools` 和 `emulator` 目录。优先采用指向绝对路径的 `ANDROID_HOME`，其次是 `ANDROID_SDK_ROOT`，最后使用系统默认位置。启动器支持 Apple 芯片和 Intel Mac、配有 `/usr/bin/curl` 的 Linux x64 和配有 WinGet 的 Windows x64。账号登录、许可确认、安装 Xcode 和选择系统镜像仍由用户完成。
 
 仅管理会话可访问 `GET /api/system/cli/native`。Host 检查 PATH、Android SDK 的 platform-tools 及当前选用的 Xcode 开发工具，只在 macOS 上运行带超时的系统查询。响应不含文件路径、凭据或设备标识。
+
+可选的 `catalog=2` 查询参数额外返回 delta 和批量安装能力。未指定该参数时，Host 返回原有七项工具和兼容的计划及进度。检测不会运行 PATH 中的任意命令。Host 每批最多并行安装三项独立工具。对同一个 Android SDK 的写入按顺序执行，选中的启动器通过验证后才安装依赖它的组件。缺少 GitHub CLI 或 delta 时，Host 可通过 Homebrew 或 WinGet 的固定包标识补装。Host 逐项复查并验证新装命令。明确失败时继续处理独立项，结果不明时停止派发，等待已启动的任务结束。
+
+`GET /api/system/doctor?catalog=2` 在原有的 ripgrep（rg）等运行时之外增加 jq。默认响应保留原有五项，兼容旧版客户端。桌面版和独立 Host 发行包内含 rg 和 jq。诊断会检查版本，尊重显式指定的路径，并在随包文件丢失或恢复时同步私有目录中的命令入口。随包文件不可用时可回退到已托管或系统安装的版本。在支持的平台上，托管安装器还可以根据 `scripts/runtime-pins.json` 锁定的 SHA-256 校验文件并补装 jq。
+
+托管运行时镜像传输失败时可回到官方源重试。启用新版本时先复检可执行文件，再清理旧副本。语音识别和合成模型共用两个下载名额。语音镜像首次请求失败时可从官方源重新下载。校验和不匹配或模型文件不完整时不切换来源。替换已有目录前先验证所需的模型文件。
 
 主机在发送时执行[账号选择与故障切换规则](../../docs/zh-CN/product/ai-account-center.md)，核对版本、收费授权及上下文交接授权，记录每轮尝试的路由。
 
@@ -86,7 +112,9 @@ Host 服务负责权限裁决、事务提交、资源所有权、执行编排与
 
 默认快照包含每个 Agent、协作会话与委派任务组合下的最新一份报告，以及所有被委派任务或其上下文交接直接引用的报告；时间戳相同时按报告 ID 排序。快照字段 `reportProjection` 将该视图标示为 `latest`。带参数的 `GET /api/snapshot?reports=all` 在同一快照序号下返回全部可见历史报告；编排报告列表接口亦支持通过 `reportId` 精确读取历史报告。
 
-已认证的 Agent 可请求跟进自己发起的委派。Host 在 500 毫秒内合并报告，重新核对父子 Agent 后仅发送引用。空闲的父 Agent 会启动一轮编排任务。忙碌时通知排队，可与队尾未经编辑的通知合并。已停止或归档的父 Agent 不会被唤醒。Host 随委派任务保存待通知状态，并在启动轮次或加入队列的同一事务中清除该状态。重启时会恢复待通知任务。报告不会授予额外权限。
+已认证的 Agent 可请求跟进自己发起的委派。Host 用 500 毫秒合并报告和发给父 Agent 的本地阻塞性问题，重新核对父子 Agent 后仅发送引用。父 Agent 空闲且可用时会启动一轮编排任务。忙碌时，Host 尽量把更新合并到队尾未经编辑的通知中。进度报告留在队列，完成、失败、阻塞和待答问题可通过原生引导送入当前轮。已停止或归档的父 Agent 不会被唤醒。Host 在启动轮次或加入队列的同一事务中清除待通知状态，重启时恢复尚未处理的通知。报告和回复均不授予额外权限。
+
+`agent.reply` 分开记录问题的回答和消息的投递。Host 通过调度器唤起空闲且可用的本地工作 Agent，或保存一条待发消息。阻塞性问题尚未回答或答案仍在队列中时，委派任务不会自动标为完成。回答或取消问题后会移除尚未发送的问题通知。交接目标忙碌时，交接消息排入后续轮次。
 
 Host 使用 Hono 与 `@hono/node-server` 提供 HTTP/SSE 服务，使用 `better-sqlite3` 驱动 SQLite。它统一装配全部 21 个内置外部 CLI 适配器（`@ramulus/agents`）以及动态注册的自定义 ACP / 官方 ACP Registry Agent（内置 `@ramulus/engine` Harness 当前已从 Host 与产品表面断开），并集成 Host `SecretVault`、可选隔离账号配置档、四通道 `AuthSession` 认证编排器及原生全局优先的软件管理器。
 
@@ -300,10 +328,15 @@ WAL 检查点线程打开独立连接后，Host 会关闭写入连接的自动�
 
 Host 在启动时扫描溢出落盘的工具日志。其每 10 分钟执行一次的保留期检查在目录空闲时会跳过扫描，直至最早已知过期时间到达或触发每小时一次的文件系统对账；新增写入与复制会立即令跳过缓存失效。显式维护命令会立即扫描，清理全程保护正在进行的活跃流。
 
+内联与落盘的工具输出均按 UTF-8 字符边界分页。请求长度不足一个字符时，可返回该字符的完整内容。Host 通过 `nextOffset` 返回下次读取的字节游标。
+
 对话分页接口支持可选的 `maxBytes` 存储 JSON 字节预算，从请求边界或中心轮次出发保持连续的完整轮次区间；单个超大锚点轮次、实时更新与待发后续消息允许超出该预算，响应游标完整覆盖实际返回区间。
+
+直连时，Host 在不带凭据的身份质询响应头 `x-ramulus-instance-id` 中返回已签名的进程实例 ID。已授权设备的会话分页响应也包含该标头，包括条件读取命中的 `304` 响应。客户端据此核对并行冷启动读取与认证请求是否来自同一进程。每个会话请求仍需独立校验授权和工作区可见性。
 
 - `GET /api/agents/:id/checkpoints` 接受闭区间参数 `fromTurn` 与 `toTurn`，按该窗口内已索引的轮次读取文件检查点；两项均省略时返回完整列表。
 - **静默检查点、非本地 SSE 裁剪与 RTT 自适应增量合并**：轮次进行中的条目刷新通过 `checkpointItem()` 持久化，不写入 `events` 表也不广播整条对象；`saveItem()` 则在语义里程碑上持久化发出事件。实时文本增量按 `16ms`（`local`/`lan`）、`60ms`（`constrained`）或客户端按实测 RTT 上报的 `deltaWindowMs`（`?deltaMs=` / `POST /api/events/focus`）节流合并，并在任意 `saveItem()` 前严格刷出；`POST /api/events/focus` 配合 `15s` 心跳注释，将流式增量收敛至当前活跃浏览的会话。对于非本地流（`profile !== "local"`），`GET /api/events` 还会抑制非聚焦会话的持久化 `turn.upserted`/`item.upserted`/`item.removed` 帧（折叠为 `host.cursor` 推进游标，同时始终保留 `agent.upserted` 以及 `permission_request`/`question` 类 `item.upserted` 帧，使手机端 Hub 待处理预览零额外 HTTP 实时更新）、压缩已终结 `tool_call` 的 `item.upserted` 与 `executors.updated` 帧，并将回放上限限制为 400 条事件（超出返回 `410` 触发重同步）。凡经由 Relay、非回环套接字或反向代理转发头（`Forwarded`、`X-Forwarded-*`、`CF-Visitor`，如 Tailscale Serve）到达的请求，均会全局优先启用 Brotli（`br`，文本模式 4 级）与 gzip 压缩；`/api/snapshot`、`/api/snapshot/deferred`、`/api/executors/models` 与静态 Web/H5 资产（`webDist`）进一步维护有界内存压缩缓冲缓存。
+- 启用 `compact=1&deferHeavy=1` 时可追加 `deferSetup=1`，用各执行器的摘要替代登录表单与环境诊断。`GET /api/snapshot/deferred?groups=setup` 经相同权限校验后返回详情。延迟加载接口也可接收以逗号分隔的 `activity`、`accounts` 和 `library` 子集。各组合独立校验，省略 `groups` 时返回原有的完整数据。
 - **精简快照、二级延迟切片、结构解耦 ETag `304`、懒加载模型目录与分页精简对话**：`GET /api/snapshot` 支持 `?compact=1&deferHeavy=1&archivedLimit=N`，内嵌按设备/Agent/Companion 可见性严格裁剪的轻量 `pendingPreviews`（按 `agentId` 索引的待处理审批与提问预览，消除手机端 Hub N+1 拉取会话风暴），将 `executors` 裁剪为默认与活跃模型（标记 `modelsOmitted: true` 与 `modelCount`）、剥离已归档 Agent 的沉重历史会话/用量字段、按上限截取归档列表同时保留精确 `archivedAgentTotal`，并在开启 `deferHeavy=1` 时将高体积/高频变动的二级切片（`library`、`reports`、`runs`、`vaultCredentials`、`agentProfiles`、`executorBindings`、`specs` 及超出 25 条的旧已读 `notifications`）推迟至 `GET /api/snapshot/deferred`（支持 ETag `304` 与 `br`/`gzip`，快照标记 `deferredSlices: true`）。其 `ETag`（`W/"<baseHash>"`）与全局 `seq` 解耦并在 `200`/`304 Not Modified` 中一并返回 `X-Ramulus-Seq`（经 CORS 暴露），确保纯聊天消息与次级切片变动不会使核心快照缓存失效；完整模型列表通过 `GET /api/executors/models`（支持 ETag `304` 与 `br`/`gzip`）按需水合。`GET /api/agents/:id/conversation` 支持 `beforeTurn`、`aroundTurn`、`afterTurn`、`limit`、`compact=1` 与 `sinceSeq`（同时支持 `unchanged: true` 快路径与 `incremental=1` 增量响应，仅返回变更回合/条目及 `removedItemIds`），对空闲会话及历史 `beforeTurn` 分页提供结构 `ETag` `304` + `X-Ramulus-Seq`，并返回 `hasNewer` 与 `newestTurnIndex` 以支持双向轮次窗口跳转（在会话已归档或传入 `includeAgent=1` 时附带 `agent` 摘要）。所有对话读取都会在读时将超大的旧版整文件 `oldText`/`newText` 差异压缩为统一补丁并计算精确的 `addedLines`/`removedLines`；开启 `compact=1` 时还会省略已终结 `tool_call` 的大体积差异补丁、输出与入参（标记 `detailOmitted: true`）同时保留折叠行统计与预览元数据，展开时通过 `GET /api/agents/:id/items/:itemId` 按需水合。`GET /api/companions/:companionId/messages` 同样返回 `seq`、支持 `?sinceSeq=&incremental=1`（`unchanged: true` / `incremental: true`）并提供与全局 `seq` 解耦的弱 ETag `304`（附 `X-Ramulus-Seq`）；最近页签（`/api/continuity/recent-tabs`）、通知列表（`/api/notifications`）、斜杠命令目录（`/api/workspaces/:id/slash-commands`）、Companion 详情读接口与历史会话/状态（`/api/history/sessions`、`/api/history/status`）亦统一支持弱内容 ETag `304 Not Modified`。超过 40 KiB 的工具输出仅在 SQLite 中保存首尾预览，完整日志溢出至 `<dataDir>/outputs/<agentId>/<itemId>.log`，并通过 `GET /api/agents/:id/items/:itemId/output` 增量读取。
 - **内容寻址附件与 GenUI 卡片**：`HEAD/GET /api/workspaces/:id/attachments/hash/:sha256`、`POST /api/workspaces/:id/attachments`（multipart 或 JSON）与 `GET /api/attachments/:id?variant=thumb|full`（严格校验 Host/工作区权限，支持 `ETag`/`304`、`Cache-Control: private, max-age=31536000, immutable` 与 SVG 沙箱 CSP）将二进制对象内容寻址存储于 `<dataDir>/attachments/<prefix>/<sha256>`，配备 24 小时引用计数安全孤儿垃圾回收，并在 Codex、Claude Code、ACP 与 Pi 适配器间完整转发原生多模态附件。Host 托管的内联视觉表达（`ramulus-genui`）通过 `POST/GET /api/agents/:id/genui` 与 `POST/GET /api/companions/:companionId/genui` 发布不可变 HTML 表面（受 `genui.publish` 能力与失效关闭的 Agent/Companion 归属边界保护，上限 512 KiB，支持 `opId` 幂等），并通过 `GET /api/genui/:id`（支持 `ETag`/`304`、分叉祖先可见性及 `<dataDir>/genui/<prefix>/<sha256>.html` 内容寻址存储）提供读取。
 
@@ -325,7 +358,9 @@ Agent 权限偏好保存在 Host SQLite 中，通过快照和 `host.permissions.
 
 排队和执行中的 Worker 占用并发名额。阶段性回报保留名额，直至最终回报或本轮结束。空闲 Worker 接收新任务时也要检查并发上限。停止 Worker 会一并取消其排队中的轮次，迟到的进度无法重新占用已释放的名额。私下唤醒主会话的请求还在排队时，新回报按到达顺序合并。主会话开始处理时会收到相关证据和当前可用名额，轮次预览省略私有回报正文。主会话核实新发现后主动发布给用户，后续静默操作不会撤销已发布的投递状态。后台文本保持私有。
 
-伙伴只在原生运行时已接收聊天或 CLI 请求、仍在处理本轮事件时，才向该轮插入追问。初始化、后台任务或收尾期间的追问进入常规队列。取消长时间没有事件的会话后，清理完成即释放执行名额，无需等待下一条事件。回合结束后的技能清单刷新可在后台完成，若会话已被替换、复用或关闭，旧结果会被丢弃。
+伙伴的自动判断模式会等待用户审批高风险操作。所有模式都会等待用户亲自答复要求人工输入的原生请求。单次决定必须匹配原生单次选项。
+
+只有活跃回合仍可接收追问，且伙伴、事项与原聊天或 CLI 请求一致时，Host 才会插入追问。主对话不属于任何事项。Host 在原生确认前后都会核对目标。只有仍在排队的原始用户消息可以撤回，停止已启动的回合需要单独发出命令。初始化、后台任务或收尾期间的追问进入常规队列。取消长时间没有事件的会话后，清理完成即释放执行名额，无需等待下一条事件。回合结束后的技能清单刷新可在后台完成，若会话已被替换、复用或关闭，旧结果会被丢弃。
 
 主机收到原生运行时的插入确认后才记录追问。运行时明确不支持时，追问会进入新回合排队。确认丢失时，原命令保留结果未知状态，不会自动重发。
 
@@ -376,6 +411,8 @@ Host 在空闲时保持在线。连续 30 秒无活动后，若没有进行中�
 
 PTY 或 Agent Holder 可以在 Host 在线时空闲退出。只要仍有保留的终端、回放记录或正在退出的子进程，Holder 就会继续运行。下次启动任务时按需重连。
 
+终端流票据包含可选的 `rawReplayCursors` 能力标记。WebSocket 回放的中间游标会计入已移除的终端查询和模式序列，此时 Host 将标记设为 `true`。末尾游标与 PTY 缓冲区一致。旧版客户端可以忽略新字段。Host 还会在内部记录签发票据时的 PTY 进程代次。如果终端在建立连接前重启，Host 会从头回放新进程的输出。
+
 MCP 路由器只检查连接池中的服务，连接池清空后停止清理计时器。原生同步启用时，每 30 秒异步检查一次关联的指令文件，相同路径只检查一次。没有生效的关联文件时，等资源库发生变化再检查。伙伴有待发送的摘要时，按所选时区在每分钟整点复查定时免打扰状态。手动静音时则等待设置变更。
 
 做 24 小时空闲验证时，在专用验证机上运行 `pnpm accept:env up --name idle24 --mode host-only --seed workspace --ttl 25h --json`。预热后，用系统工具记录 Host 的 PID、累计 CPU 时间、常驻内存、文件描述符数量和空闲唤醒次数。每小时记录一次，另记系统睡眠和唤醒时间。用已认证的 `GET /api/health` 检查可用性，避免轮询遥测接口唤醒采样。结束时确认同一个 Host 仍有响应，调用一次 `GET /api/runtime/telemetry` 检查新样本，打开并关闭一个终端，确认空闲的 Holder 在五分钟后退出，最后运行 `pnpm accept:env down --name idle24`。
@@ -397,7 +434,7 @@ Host 在运行时接受初始目标后最多等待 30 秒确认回合启动。�
 
 已受理的轮次命令回执除新建的 Agent 与轮次 ID 外，还包含持久化运行 ID（`runId`），运行记录全程追踪准入、原生派发与最终结果。Host 优雅关闭期间，活跃轮次会获得有界协议取消窗口，仅当原生会话确认取消且不再有未结束工具调用时才落盘为 `interrupted`。重启后，未决的原生派发转为未知状态并撤回陈旧原生请求，同时已归档或已删除 Agent 遗留的未释放未知运行会在启动恢复阶段自动释放；本机操作员与具备 `operate` 权限的配对远程设备均可执行无损原生核查（`agent.reconcileUnknown`，`mode: "check"`）或显式对账并释放未知运行（`agent.reconcileUnknown` / `workRun.release`）后再向该 Agent 发送新任务，归档 Agent 时也会同步释放其未决未知运行，避免已归档对话滞留在工作台队列中。
 
-已受理的后续追问回执标识一条持久化队列项及其原始输入与文件提及。正常完成的轮次会自动派发该 Agent 的下一条待发队列项，并在创建对应轮次时将其标记为已准入；停止、失败或重启则会暂停待发队列等待显式续发。编辑队列项会校验修订号，移动或撤回要求该条目仍处于待发状态；已准入轮次的追问遵循常规轮次恢复语义，重启后绝不自动重放。
+已受理的后续消息回执标识一条持久化队列项。正常完成的轮次会按顺序推进队列。对于符合条件的编排消息，Host 在事务提交后优先尝试送入当前原生轮次。即使确认晚于轮次结束，收到确认后仍记入该轮。不支持或明确拒绝时，消息保留到下一轮。送达状态不明时，Host 暂停队列等待核查。暂停、停止、失败和重启都会保留待发项，等待显式续发。编辑会校验修订号，移动或撤回要求条目仍处于待发状态。已准入的消息遵循对应轮次的恢复规则，重启后不会自动重放。
 
 ## 任务调度
 
@@ -444,6 +481,14 @@ Host 在组合根中注册带版本的 Agent 与 Computer 扩展。在 macOS、W
 采集期间若出现更新的画面或共享窗口移动，标准模式可在准备指令前重新读取一次受保护的画面。实时模式丢弃过期样本，按设定频率继续采集。助手需要重新确认目标和用户已经完成的步骤。系统不会重放基于旧画面的输入。
 
 Computer 会话绑定已有目标。Host 不会在打开会话时创建屏幕或移动窗口，也不会把失效的目标恢复到其他显示器。参见[目标选择与升级](../../docs/zh-CN/architecture/computer-control.md#目标选择与升级)。
+
+Linux 上的 Computer 不可用且 Host 自动启动已关闭时，状态可通过 `startupBlocker` 说明原因。已连接的驱动优先。重新连接时仍遵循启动设置。Linux 驱动刚启动且进程存活、仍在等待套接字就绪时，Host 最多会在 45 秒内返回 `starting: true`。只有 IPC 握手成功后才会开放输入。
+
+Browser 查询状态时刷新可执行文件检测，不会启动浏览器。无头浏览器启动失败后，Host 将该后端标为不可用，直至重试成功或可执行文件路径改变。此时仍可使用已连接的桌面桥接。
+
+Linux 独立包也可通过 Firefox WebDriver BiDi 提供带鉴权的 `desktop_bridge`。启动器会先在隔离的浏览器中完成检查，再发布服务端点。每个活跃的 Ramulus 浏览器配置使用独立的 Firefox 进程，关闭最后一个会话后会释放该进程。检测规则和关闭方式见 [Linux Browser 配置](../../scripts/npm/host/README.zh-CN.md)。
+
+当驱动返回 `liveAnnotations: false` 且媒体服务支持画面内标注时，Host 会报告 `viewerAnnotations`。实时引导只向当前画面已就绪、具有控制权限且已登记对应几何版本的客户端发送临时标记。没有匹配的客户端时，发送会失败。两种标注均不可用时仍可使用语言引导。未提供 `liveAnnotations` 的旧驱动仍沿用原有回执。
 
 实时协同捕获窗口画面时，如果原生驱动未提供显示器标识，Host 会明确返回 `displayId: null`。在 macOS 上，Host 会在取帧和启动实时协同前复用驱动权限检查结果。缺少录屏权限时返回 `computer_permissions_required`。仅当旧驱动缺少取帧方法时才走兼容路径。取帧遭到拒绝后不会再次请求截图。
 

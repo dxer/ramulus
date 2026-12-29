@@ -1,5 +1,5 @@
 import { useDeviceAccess, useTarget } from "../device-management/access.ts";
-import { DevicePanel, openManagement } from "../device-management/DevicePanel.tsx";
+import { AccessButton, DevicePanel, openManagement } from "../device-management/DevicePanel.tsx";
 import { SurfacePending } from "../ui/SurfacePending.tsx";
 import "./library.css";
 import { ProjectCopy } from "./library/ConfigurationReview.tsx";
@@ -127,7 +127,7 @@ function formatSectionCountTip(
 }
 
 export function LibraryBody() {
-  useEnsureDeferredSnapshot(true);
+  useEnsureDeferredSnapshot(true, "library", "accounts");
   const api = useShell();
   const t = useT();
   const { allCompanions } = useCompanionsDirectory();
@@ -1915,12 +1915,18 @@ const ResourcePage = memo(function ResourcePage({
               {t("library.count.builtin", { count: headerBuiltinCount })}
             </span>
           ) : null}
+          {!selectMode && management.remote && currentHost && !management.trust ? (
+            <AccessButton
+              icon={management.state === "ready" ? "lock" : "info"}
+              focus={kind === "skill" ? "defaults" : undefined}
+            />
+          ) : null}
         </div>
         {!selectMode ? (
           <div className="acts">
-            {management.remote && currentHost ? (
-              <button className="btn sm" type="button" onClick={() => openManagement(api)}>
-                {t(management.trust ? "management.manage" : "management.access")}
+            {management.remote && currentHost && management.trust ? (
+              <button className="btn sm" type="button" aria-haspopup="dialog" onClick={() => openManagement(api)}>
+                {t("management.manage")}
               </button>
             ) : null}
             {supportsAssignment && scope.workspace ? (
@@ -1978,7 +1984,7 @@ const ResourcePage = memo(function ResourcePage({
       ) : null}
       {connection !== "live" && connection !== "connecting" ? (
         <div className="notice" role="status">
-          {t("library.offline")}
+          {t(management.remote && connection === "unauthorized" ? "management.denied" : "library.offline")}
         </div>
       ) : null}
 
@@ -2701,8 +2707,33 @@ function CompanionDirectoryPage() {
   );
 }
 
+function ReturnToCompanion() {
+  const api = useShell();
+  const t = useT();
+  const id = useUi((s) => s.filter["library:returnCompanion"]);
+  const companion = useHostTree((s) =>
+    id ? (s.allCompanions ?? s.companions)?.find((item) => item.companionId === id) : null,
+  );
+  if (!companion) return null;
+  return (
+    <div className="acts">
+      <button
+        type="button"
+        className="btn sm"
+        onClick={() => {
+          api.ui.getState().set((state) => ({ filter: { ...state.filter, "library:returnCompanion": "" } }));
+          openCompanionViewTab(api, "capabilities", { companionId: companion.companionId, beside: false });
+        }}
+      >
+        <Icon name="back" cls="xs" />
+        {t("companion.cfg.returnTo", { name: companion.name })}
+      </button>
+    </div>
+  );
+}
+
 export function LibraryPage() {
-  useEnsureDeferredSnapshot(true);
+  useEnsureDeferredSnapshot(true, "library", "accounts");
   const api = useShell();
   const t = useT();
   const host = useHostStore();
@@ -3031,12 +3062,14 @@ export function LibraryPage() {
   if (!scope.isGlobal && !scope.workspace)
     return (
       <section className="doc library-page">
+        <ReturnToCompanion />
         <p role="alert">{t("library.agents.scopeMissing")}</p>
         <LibraryScopeButton scope={scope} />
       </section>
     );
   return (
     <>
+      <ReturnToCompanion />
       <span ref={bindScrollAnchor} aria-hidden="true" className="lib-scroll-anchor" />
       {tier === "mobile" ? <LibraryMobileToolbar counts={sectionCounts} /> : null}
       <KeepAlivePanels

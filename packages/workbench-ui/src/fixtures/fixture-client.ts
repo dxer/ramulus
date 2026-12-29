@@ -5502,6 +5502,20 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
       error: null,
     },
     {
+      id: "jq",
+      command: "jq",
+      aliases: [],
+      required: false,
+      status: "ready",
+      source: "bundled",
+      path: "/Users/ramulus/.ramulus/runtimes/bin/jq",
+      version: "1.8.2",
+      bundledAvailable: true,
+      installable: true,
+      sizeHintMb: 2,
+      error: null,
+    },
+    {
       id: "git",
       command: "git",
       aliases: [],
@@ -8002,6 +8016,7 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
         bun: "1.2.4",
         uv: "0.6.3",
         rg: "14.1.1",
+        jq: "1.8.2",
         git: "2.47.0",
         ffmpeg: "7.1.0",
       };
@@ -8253,6 +8268,7 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
           const installed = customAcpList.find((c) => c.registryId === entry.id || c.id === entry.id);
           return {
             ...entry,
+            installableChannels: entry.supportedChannels ?? [],
             installedCustomId: installed?.id ?? null,
             installedVersion: installed?.registryVersion ?? null,
           };
@@ -16344,6 +16360,7 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
         ownerKind: "user",
         agentId: null,
         lifecycle: opts?.lifecycle ?? "workspace",
+        generation: 0,
         running: true,
         exitCode: null,
         createdAt: nowTs,
@@ -16372,7 +16389,17 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
       await wait(20);
       const t = terminalOf(id);
       t.buffer = "$ ";
-      t.info = { ...t.info, running: true, exitCode: null, updatedAt: Date.now(), lastActivityAt: Date.now() };
+      t.line = "";
+      t.info = {
+        ...t.info,
+        generation: (t.info.generation ?? 0) + 1,
+        oscTitle: null,
+        activity: null,
+        running: true,
+        exitCode: null,
+        updatedAt: Date.now(),
+        lastActivityAt: Date.now(),
+      };
       emit({ type: "terminal.upserted", terminal: clone(t.info) });
       return clone(t.info);
     },

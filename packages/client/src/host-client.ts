@@ -128,6 +128,7 @@ import {
   type ExecutorId,
   ExecutorInfo,
   ExecutorModelsCatalog,
+  ExecutorSetup,
   FileContent,
   FileCreateResult,
   FileEntry,
@@ -180,6 +181,7 @@ import {
   HostProof,
   HostWorktreeDiscoverySettings,
   type HostWorktreeDiscoverySettingsUpdate,
+  hasSnapshotGroup,
   type IdentityRequest,
   InstructionSetPreview,
   type InviteRequest,
@@ -219,18 +221,29 @@ import {
   MediaPlaybackInfo,
   MediaStreamTicket,
   ModelEffortOptions,
+  NATIVE_APK_MAX_BYTES,
+  NATIVE_FILE_MAX_BYTES,
+  NATIVE_PREVIEW_TYPE,
+  NATIVE_VIDEO_TYPE,
+  type NativeApkRequest,
+  NativeApps,
   NativeCliReport,
+  NativeFiles,
   NativeImportBatchResult,
   type NativeImportItemSpec,
   NativeInventory,
   NativeInventorySnapshot,
   type NativeInventorySource,
   NativeLogs,
+  type NativeRead,
   type NativeRequest,
   NativeResult,
   NativeRoutes,
   NativeSessionSummary,
+  NativeSnapshots,
   NativeSyncStatus,
+  type NativeUpload,
+  type NativeVideoFrame,
   type NotificationClearInput,
   NotificationListResponse,
   type NotificationReadAllInput,
@@ -301,7 +314,9 @@ import {
   SlashCommandCatalog,
   SlashCommandsStreamEvent,
   type Snapshot,
+  SnapshotDeferredPart,
   SnapshotDeferredSlices,
+  type SnapshotGroup,
   SoftwareStreamEvent,
   Spec,
   SpecFilesResponse,
@@ -372,6 +387,8 @@ import {
 import { z } from "zod";
 import { type BrowserClient, createBrowserClient } from "./browser-client.ts";
 import { type ComputerClient, createComputerClient } from "./computer-client.ts";
+import { devicePreview } from "./device-preview.ts";
+import { deviceVideo } from "./device-video.ts";
 import {
   CommandOutcomeUnknownError,
   HostEventDecodeError,
@@ -1062,6 +1079,16 @@ export interface FilePlayback extends MediaPlaybackInfo {
   readPart(index: number, signal: AbortSignal): Promise<ArrayBuffer>;
 }
 
+export type ConditionalBody<T> = { etag: string; value: T; bytes: number };
+
+export const SNAPSHOT_CACHE_WAIT_MS = 60;
+export type RestoringTail = { agentId: string; cacheMiss: () => boolean };
+
+export interface ConditionalRead<T> {
+  initial?: ConditionalBody<T>;
+  onCache?: (body: ConditionalBody<T>) => void;
+}
+
 export interface HostClient {
   readonly baseUrl: string;
   /** Updates the target origin (e.g. when the local Host switches ports) and invalidates origin-scoped token/ETag caches. */
@@ -1070,8 +1097,9 @@ export interface HostClient {
   observedIdentity?(): { hostId: string | null; dataEpoch: string | null };
   /** Returns the active route kind (`"lan" | "tailscale" | "relay"`) when managed by a remote Host transport. */
   getRouteKind?(): RouteKind | null;
-  /** Join the remote transport's authenticated route selection before assembling a cache-dependent read. */
-  prepareRoute?(): Promise<void>;
+  /** Join route selection. A confirmed cold tail can be queued during the authenticated snapshot.
+   * Its response is still gated on successful route verification. */
+  prepareRoute?(tail?: RestoringTail): Promise<void>;
   /** Whether the active Relay route requires conservative background and media request budgets. */
   isRelayMetered?(): boolean;
   /** Smoothed time to ordinary HTTP response headers, in milliseconds. */
@@ -1263,15 +1291,23 @@ export interface HostClient {
     signal?: AbortSignal,
     options?: { view?: McpMarketView | undefined; cursor?: string | undefined },
   ): Promise<MarketMcpPage>;
-  libraryComposioStatus?(options?: { refresh?: boolean; signal?: AbortSignal }): Promise<ComposioStatus>;
+  /** companionId selects the owning Host in the SDK only. The Host returns its operator's account. */
+  libraryComposioStatus?(options?: {
+    companionId?: string | null;
+    refresh?: boolean;
+    signal?: AbortSignal;
+  }): Promise<ComposioStatus>;
   libraryComposioConnectOAuth?(input?: ComposioOAuthInput, signal?: AbortSignal): Promise<ComposioConnectOAuthResult>;
   libraryComposioConnectApiKey?(input: ComposioApiKeyInput, signal?: AbortSignal): Promise<ComposioStatus>;
   libraryComposioDisconnect?(input?: { removeEntry?: boolean }, signal?: AbortSignal): Promise<ComposioStatus>;
   libraryComposioAppConnect?(
-    input: { toolkit: string; callbackUrl?: string },
+    input: { toolkit: string; callbackUrl?: string; companionId?: string },
     signal?: AbortSignal,
   ): Promise<ComposioConnectAppResult>;
-  libraryComposioAppRefresh?(input?: { toolkits?: string[] }, signal?: AbortSignal): Promise<ComposioStatus>;
+  libraryComposioAppRefresh?(
+    input?: { toolkits?: string[]; companionId?: string },
+    signal?: AbortSignal,
+  ): Promise<ComposioStatus>;
   libraryMcpRouterStatus?(signal?: AbortSignal): Promise<McpRouterStatus>;
   libraryMcpRouterConnect?(signal?: AbortSignal): Promise<McpRouterConnectInfo>;
   libraryMcpPreinstall?(
@@ -1548,7 +1584,20 @@ export interface HostClient {
   nativeDevices?: {
     list(signal?: AbortSignal): Promise<NativeInventory>;
     screen(id: string, signal?: AbortSignal, previous?: Blob): Promise<Blob>;
+    preview?(id: string, signal: AbortSignal): AsyncIterable<Blob>;
+    video?(id: string, avd: string, signal: AbortSignal): AsyncIterable<NativeVideoFrame>;
     logs(id: string, signal?: AbortSignal): Promise<{ text: string }>;
+    snapshots?(id: string, avd: string, signal?: AbortSignal): Promise<NativeSnapshots>;
+    apps?(id: string, signal?: AbortSignal): Promise<NativeApps>;
+    artwork?(
+      input: Extract<NativeRead, { kind: "appIcon" | "snapshotImage" }>,
+      signal: AbortSignal,
+    ): Promise<Blob | null>;
+    files?(id: string, avd: string, signal: AbortSignal): Promise<NativeFiles>;
+    download?(id: string, avd: string, name: string, signal: AbortSignal): Promise<Blob>;
+    upload?(input: Omit<NativeUpload, "digest">, file: Blob, signal: AbortSignal): Promise<NativeResult>;
+    cancelUpload?(key: Pick<NativeResult, "instance" | "commandId">): Promise<NativeResult>;
+    installApk?(input: NativeApkRequest, file: Blob, signal?: AbortSignal): Promise<NativeResult>;
     perform(input: NativeRequest, signal?: AbortSignal): Promise<NativeResult>;
     result(key: Pick<NativeRequest, "instance" | "commandId">, signal?: AbortSignal): Promise<NativeResult>;
   };
@@ -1675,6 +1724,7 @@ export interface HostClient {
       reports?: "latest" | "all";
       compact?: boolean;
       deferHeavy?: boolean;
+      deferSetup?: boolean;
       archivedLimit?: number;
       initialEtag?: string;
       initialValue?: Snapshot;
@@ -1690,12 +1740,22 @@ export interface HostClient {
   /** Fetch secondary heavy/churny snapshot slices deferred by `?deferHeavy=1` (`GET /api/snapshot/deferred`). */
   snapshotDeferred?(
     signal?: AbortSignal,
-    options?: {
+    options?: ConditionalRead<SnapshotDeferredSlices> & {
       reports?: "latest" | "all";
       onSeq?: (seq: number) => void;
       expectedHost?: Snapshot["host"];
     },
   ): Promise<SnapshotDeferredSlices>;
+  /** Read just the requested groups, accepting a complete reply from older Hosts. */
+  snapshotSections?(
+    groups: readonly SnapshotGroup[],
+    signal?: AbortSignal,
+    options?: ConditionalRead<SnapshotDeferredPart> & {
+      onSeq?: (seq: number) => void;
+      expectedHost?: Snapshot["host"];
+    },
+  ): Promise<SnapshotDeferredPart>;
+  executorSetup?(signal?: AbortSignal, expectedHost?: Snapshot["host"]): Promise<ExecutorSetup[]>;
   /** Fetch the full model catalog for all executors on demand (hydrates `modelsOmitted` compact snapshots). */
   executorModels?(executor?: string, signal?: AbortSignal): Promise<ExecutorModelsCatalog>;
   /** Sends one command. A supplied commandId belongs to this same command and input only. */
@@ -2465,7 +2525,12 @@ export function createHostClient(options: HostClientOptions): HostClient {
     const isSse = headers.get("accept")?.toLowerCase().includes("text/event-stream") === true;
     const isDuplex = headers.get("accept")?.toLowerCase() === "application/x-ramulus-terminal-v1";
     const isStreamingRead =
-      isSse || isDuplex || headers.get("accept") === QWEN_PCM_TYPE || path.includes("/stream-http");
+      isSse ||
+      isDuplex ||
+      headers.get("accept") === NATIVE_PREVIEW_TYPE ||
+      headers.get("accept") === NATIVE_VIDEO_TYPE ||
+      headers.get("accept") === QWEN_PCM_TYPE ||
+      path.includes("/stream-http");
     const isRead = method === "GET" || method === "HEAD";
     const canRetry = isRead && retry !== false && !isStreamingRead;
     const priority = isStreamingRead ? 0 : classifyRequestPriority(method, path, headers);
@@ -2723,15 +2788,17 @@ export function createHostClient(options: HostClientOptions): HostClient {
     schema: S,
     path: string,
     init?: AccessInit & { cacheKeyPath?: string; onSeq?: (seq: number) => void; expectedHost?: Snapshot["host"] },
+    persistence?: ConditionalRead<z.infer<S>>,
   ): Promise<z.infer<S>> {
     const generation = conditionalGeneration;
     const keyPath = init?.cacheKeyPath ?? path;
     const key = etagKey(keyPath);
-    const cached = etagCache.get(key);
-    if (cached?.immutable) {
+    const memory = etagCache.get(key);
+    if (memory?.immutable) {
       touchEtag(key);
-      return cached.value as z.infer<S>;
+      return memory.value as z.infer<S>;
     }
+    const cached = memory ?? persistence?.initial;
     const headers = new Headers(init?.headers);
     if (cached?.etag && !headers.has("if-none-match")) {
       headers.set("if-none-match", cached.etag);
@@ -2755,13 +2822,25 @@ export function createHostClient(options: HostClientOptions): HostClient {
         throw new HostRequestError(409, "snapshot_instance_changed", "Host changed during snapshot hydration");
       }
     }
+    if (
+      res.status === 304 &&
+      persistence?.initial &&
+      cached &&
+      res.headers.has("etag") &&
+      res.headers.get("etag") !== cached.etag
+    ) {
+      dropEtag(key);
+      return jsonConditional(schema, path, init, persistence.onCache ? { onCache: persistence.onCache } : {});
+    }
     if (init?.onSeq) {
       const rawSeq = res.headers.get("x-ramulus-seq");
       const seq = rawSeq ? Number(rawSeq) : Number.NaN;
       if (Number.isSafeInteger(seq) && seq >= 0) init.onSeq(seq);
     }
     if (res.status === 304 && cached) {
-      touchEtag(key);
+      if (memory) touchEtag(key);
+      else if (generation === conditionalGeneration && !init?.signal?.aborted)
+        setEtagCache(key, cached.etag, cached.value, cached.bytes);
       const seqHeader = res.headers.get("x-ramulus-seq");
       const nextSeq = seqHeader !== null ? Number.parseInt(seqHeader, 10) : Number.NaN;
       if (
@@ -2788,6 +2867,7 @@ export function createHostClient(options: HostClientOptions): HostClient {
     const immutable = cacheControl.includes("immutable");
     const targetKey = etagKey(keyPath);
     setEtagCache(targetKey, etag, parsed, text.length * 2);
+    persistence?.onCache?.({ etag, value: parsed, bytes: text.length * 2 });
     if (immutable) {
       const saved = etagCache.get(targetKey);
       if (saved) saved.immutable = true;
@@ -3086,6 +3166,10 @@ export function createHostClient(options: HostClientOptions): HostClient {
     return params.size ? `${route}?${params}` : route;
   }
 
+  const conserveDeviceBandwidth = () => {
+    const mode = options.getLowBandwidthMode?.() ?? "auto";
+    return mode === "on" || (mode === "auto" && !!options.getLinkQuality?.().constrained);
+  };
   const frameDigests = new WeakMap<Blob, { id: string; digest: string }>();
   const operatorAvailable = !options.agentToken && (options.token || options.getToken) && isLoopbackOrigin(base);
   const browserStepUpCapable = !options.agentToken && !options.device && !options.token && !options.getToken;
@@ -4113,7 +4197,7 @@ export function createHostClient(options: HostClientOptions): HostClient {
         body: JSON.stringify(input ?? {}),
         signal: signal ?? null,
       }),
-    libraryComposioAppConnect: (input, signal) =>
+    libraryComposioAppConnect: ({ companionId: _owner, ...input }, signal) =>
       json(ComposioConnectAppResult, Routes.libraryComposioAppConnect, {
         method: "POST",
         body: JSON.stringify(input),
@@ -4122,7 +4206,7 @@ export function createHostClient(options: HostClientOptions): HostClient {
     libraryComposioAppRefresh: (input, signal) =>
       json(ComposioStatus, Routes.libraryComposioAppRefresh, {
         method: "POST",
-        body: JSON.stringify(input ?? {}),
+        body: JSON.stringify({ toolkits: input?.toolkits }),
         signal: signal ?? null,
       }),
     libraryMcpRouterStatus: (signal) =>
@@ -4641,7 +4725,7 @@ export function createHostClient(options: HostClientOptions): HostClient {
       const isSignal = opts !== undefined && "aborted" in opts;
       const signal = isSignal ? opts : opts?.signal;
       const fresh = !isSignal && Boolean(opts?.fresh);
-      const url = fresh ? `${SystemDoctorRoutes.doctor}?fresh=1` : SystemDoctorRoutes.doctor;
+      const url = `${SystemDoctorRoutes.doctor}?catalog=2${fresh ? "&fresh=1" : ""}`;
       return json(SystemDoctorReport, url, operator(signal));
     },
     installManagedRuntime: (input, signal) =>
@@ -4649,9 +4733,41 @@ export function createHostClient(options: HostClientOptions): HostClient {
         ...operator(signal, "POST", input),
         timeoutMs: 300_000,
       }),
-    getNativeCliTools: (signal) => json(NativeCliReport, SystemDoctorRoutes.nativeCli, operator(signal)),
+    getNativeCliTools: (signal) => json(NativeCliReport, `${SystemDoctorRoutes.nativeCli}?catalog=2`, operator(signal)),
     nativeDevices: {
       list: (signal) => json(NativeInventory, NativeRoutes.inventory, operator(signal)),
+      async *video(id, avd, signal) {
+        if (conserveDeviceBandwidth()) return;
+        const frames = deviceVideo(
+          (readSignal) =>
+            request(NativeRoutes.read, {
+              ...operator(readSignal, "POST", { id, avd, kind: "video" }),
+              headers: { accept: NATIVE_VIDEO_TYPE },
+              retry: false,
+            }),
+          signal,
+        );
+        for await (const frame of frames) {
+          if (conserveDeviceBandwidth()) return;
+          yield frame;
+        }
+      },
+      async *preview(id, signal) {
+        if (conserveDeviceBandwidth()) return;
+        const frames = devicePreview(
+          (readSignal) =>
+            request(NativeRoutes.read, {
+              ...operator(readSignal, "POST", { id, kind: "preview" }),
+              headers: { accept: NATIVE_PREVIEW_TYPE },
+              retry: false,
+            }),
+          signal,
+        );
+        for await (const frame of frames) {
+          if (conserveDeviceBandwidth()) return;
+          yield frame;
+        }
+      },
       screen: async (id, signal, previous) => {
         const known = previous && frameDigests.get(previous);
         const match = known?.id === id ? known.digest : undefined;
@@ -4668,6 +4784,61 @@ export function createHostClient(options: HostClientOptions): HostClient {
         return frame;
       },
       logs: (id, signal) => json(NativeLogs, NativeRoutes.read, operator(signal, "POST", { id, kind: "logs" })),
+      snapshots: (id, avd, signal) =>
+        json(NativeSnapshots, NativeRoutes.read, operator(signal, "POST", { id, avd, kind: "snapshots" })),
+      async artwork(input, signal) {
+        const response = await request(NativeRoutes.read, { ...operator(signal, "POST", input), retry: false });
+        if (response.status === 204) return null;
+        if (!/^image\/(png|webp|jpeg)\b/.test(response.headers.get("content-type") ?? ""))
+          throw new HostRequestError(502, "invalid_frame", "Invalid device artwork");
+        return measureBody(response, response.blob());
+      },
+      apps: (id, signal) => json(NativeApps, NativeRoutes.read, operator(signal, "POST", { id, kind: "apps" })),
+      files: (id, avd, signal) =>
+        json(NativeFiles, NativeRoutes.read, operator(signal, "POST", { id, avd, kind: "files" })),
+      async download(id, avd, name, signal) {
+        const response = await request(NativeRoutes.read, {
+          ...operator(signal, "POST", { kind: "download", id, avd, name }),
+          retry: false,
+          timeoutMs: 90000,
+        });
+        const blob = await measureBody(response, response.blob());
+        if (
+          blob.type !== "application/octet-stream" ||
+          blob.size > NATIVE_FILE_MAX_BYTES ||
+          response.headers.get("etag") !== `"${await deviceFileDigest(blob)}"`
+        )
+          throw new HostRequestError(502, "invalid_file", "Invalid device file");
+        return blob;
+      },
+      async upload(input, file, signal) {
+        if (file.size > NATIVE_FILE_MAX_BYTES) throw new RangeError("Invalid file size");
+        const digest = await deviceFileDigest(file);
+        signal.throwIfAborted();
+        const body = new FormData();
+        body.set("request", JSON.stringify({ ...input, digest }));
+        body.set("file", file, "upload.bin");
+        return json(NativeResult, NativeRoutes.upload, {
+          ...operator(signal, "POST"),
+          body,
+          retry: false,
+          timeoutMs: 180000,
+        });
+      },
+      cancelUpload: (key) =>
+        json(NativeResult, NativeRoutes.cancelUpload, { ...operator(undefined, "POST", key), retry: false }),
+      installApk: async (input, file, signal) => {
+        if (!file.size || file.size > NATIVE_APK_MAX_BYTES) throw new RangeError("Invalid APK size");
+        const body = new FormData();
+        body.set("request", JSON.stringify(input));
+        body.set("apk", file, "app.apk");
+        return json(NativeResult, NativeRoutes.apk, {
+          ...operator(signal, "POST"),
+          body,
+          retry: false,
+          timeoutMs: 180_000,
+        });
+      },
       perform: (input, signal) =>
         json(NativeResult, NativeRoutes.perform, { ...operator(signal, "POST", input), retry: false }),
       result: ({ instance, commandId }, signal) =>
@@ -5303,6 +5474,7 @@ export function createHostClient(options: HostClientOptions): HostClient {
       if (opts?.reports === "all") params.set("reports", "all");
       if (opts?.compact) params.set("compact", "1");
       if (opts?.deferHeavy) params.set("deferHeavy", "1");
+      if (opts?.deferSetup) params.set("deferSetup", "1");
       if (opts?.archivedLimit !== undefined) params.set("archivedLimit", String(opts.archivedLimit));
       const qs = params.toString();
       const path = qs ? `${Routes.snapshot}?${qs}` : Routes.snapshot;
@@ -5352,7 +5524,7 @@ export function createHostClient(options: HostClientOptions): HostClient {
       // local read a longer bounded window before paying for a second round trip.
       let seed = opts?.initialEtag && opts.initialValue ? { etag: opts.initialEtag, value: opts.initialValue } : null;
       if (!seed && opts?.readInitialSnapshot && earlyResponse?.status !== 200 && generation === conditionalGeneration) {
-        seed = await opts.readInitialSnapshot(earlyResponse?.status === 304 ? 120 : 60);
+        seed = await opts.readInitialSnapshot(earlyResponse?.status === 304 ? 120 : SNAPSHOT_CACHE_WAIT_MS);
       }
       signal?.throwIfAborted();
       const bypassCache = generation !== conditionalGeneration || opts?.isCurrentCacheScope?.() === false;
@@ -5411,12 +5583,33 @@ export function createHostClient(options: HostClientOptions): HostClient {
     },
     snapshotDeferred: (signal, opts) => {
       const path = opts?.reports === "all" ? `${Routes.snapshotDeferred}?reports=all` : Routes.snapshotDeferred;
-      return jsonConditional(SnapshotDeferredSlices, path, {
-        signal: signal ?? null,
-        ...(opts?.onSeq ? { onSeq: opts.onSeq } : {}),
-        ...(opts?.expectedHost ? { expectedHost: opts.expectedHost } : {}),
-      });
+      return jsonConditional(
+        SnapshotDeferredSlices,
+        path,
+        {
+          signal: signal ?? null,
+          ...(opts?.onSeq ? { onSeq: opts.onSeq } : {}),
+          ...(opts?.expectedHost ? { expectedHost: opts.expectedHost } : {}),
+        },
+        opts,
+      );
     },
+    snapshotSections: (groups, signal, opts) =>
+      jsonConditional(
+        SnapshotDeferredPart.refine((part) => groups.every((group) => hasSnapshotGroup(part, group))),
+        `${Routes.snapshotDeferred}?groups=${groups.join(",")}`,
+        {
+          signal: signal ?? null,
+          ...(opts?.onSeq ? { onSeq: opts.onSeq } : {}),
+          ...(opts?.expectedHost ? { expectedHost: opts.expectedHost } : {}),
+        },
+        opts,
+      ),
+    executorSetup: (signal, expectedHost) =>
+      jsonConditional(ExecutorSetup.array(), `${Routes.snapshotDeferred}?groups=setup`, {
+        signal: signal ?? null,
+        ...(expectedHost ? { expectedHost } : {}),
+      }),
     executorModels: (executor, signal) => {
       const path =
         executor === undefined
@@ -6819,4 +7012,9 @@ export function createHostClient(options: HostClientOptions): HostClient {
       }
     },
   };
+}
+
+async function deviceFileDigest(blob: Blob) {
+  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", await blob.arrayBuffer()));
+  return Array.from(bytes, (x) => x.toString(16).padStart(2, "0")).join("");
 }
