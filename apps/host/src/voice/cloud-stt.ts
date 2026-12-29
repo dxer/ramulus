@@ -532,6 +532,7 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
   private latestText = "";
   private qwenText = "";
   private qwenFinalText: string | null = null;
+  private volcengineTranscriptReceived = false;
   private readonly runTaskSentences = new Map<number, string>();
   private runTaskFallbackText = "";
   private dashScopeFinishSent = false;
@@ -745,6 +746,7 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
             },
           },
         },
+        extension: { request: { mode: "transcribe" } },
       });
       return;
     }
@@ -841,7 +843,18 @@ class CloudSttRealtimeSessionImpl implements CloudSttRealtimeSession {
           : typeof message.text === "string" && message.text.trim()
             ? message.text
             : this.latestText;
-      this.finish(text);
+      this.latestText = text.trim();
+      this.volcengineTranscriptReceived = true;
+      // Volcengine requires the client to keep receiving until session.closed.
+      // Sending close here is the documented end-of-input signal. The socket is
+      // closed only after the provider acknowledges it below.
+      this.sendProviderClose();
+      return;
+    }
+    if (type === "session.closed") {
+      // A silent connection probe can close without a transcript. Once the
+      // provider has accepted the session, that is still a successful probe.
+      if (this.volcengineTranscriptReceived || this.commitResolve) this.finish(this.latestText);
       return;
     }
     if (type === "session.failed" || type === "error")

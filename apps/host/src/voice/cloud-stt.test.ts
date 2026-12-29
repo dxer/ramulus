@@ -34,9 +34,11 @@ async function startMockVolcengineWsServer(options?: {
   failSession?: { code: string; message: string };
   transcript?: string;
   closeEarlyCode?: number;
+  closeAckDelayMs?: number;
 }) {
   const receivedFrames: Array<Record<string, unknown>> = [];
   const receivedHeaders: Array<IncomingMessage["headers"]> = [];
+  const closeEvents: Array<{ code: number; reason: string }> = [];
   const server = createServer();
   const wss = new WebSocketServer({ noServer: true });
 
@@ -58,6 +60,9 @@ async function startMockVolcengineWsServer(options?: {
       return;
     }
     wss.handleUpgrade(req, socket, head, (ws) => {
+      ws.on("close", (code, reason) => {
+        closeEvents.push({ code, reason: reason.toString("utf8") });
+      });
       ws.on("message", (raw) => {
         const msg = JSON.parse(raw.toString("utf8")) as Record<string, unknown>;
         receivedFrames.push(msg);
@@ -86,7 +91,12 @@ async function startMockVolcengineWsServer(options?: {
             }),
           );
         } else if (msg.type === "session.close") {
-          ws.send(JSON.stringify({ type: "session.closed" }));
+          const sendClosed = () => ws.send(JSON.stringify({ type: "session.closed" }));
+          if (options?.closeAckDelayMs && options.closeAckDelayMs > 0) {
+            setTimeout(sendClosed, options.closeAckDelayMs);
+          } else {
+            sendClosed();
+          }
         }
       });
     });
@@ -102,6 +112,7 @@ async function startMockVolcengineWsServer(options?: {
     wsUrl: `ws://127.0.0.1:${port}/api/v3/speech-to-text/realtime`,
     receivedFrames,
     receivedHeaders,
+    closeEvents,
   };
 }
 
@@ -714,7 +725,7 @@ describe("Cloud STT protocol adapters (Mock WebSocket providers)", () => {
     expect(unsupported.message).not.toContain("sk-ws-unsupported-secret-9999");
   });
 
-  it("Volcengine buffers before session.created, updates partial text, and resolves instant completed without waiting closed", async () => {
+  it("Volcengine buffers before session.created, updates partial text, and waits for session.closed", async () => {
     const mockWs = await startMockVolcengineWsServer({ transcript: "Volcengine 实时转写" });
     const res = await transcribeWithCloudStt({
       preset: "volcengine",
@@ -747,9 +758,57 @@ describe("Cloud STT protocol adapters (Mock WebSocket providers)", () => {
       mockWs.receivedFrames.filter((frame) => frame.type === "input_audio_buffer.append").length,
     ).toBeGreaterThanOrEqual(2);
     expect(mockWs.receivedFrames.some((frame) => frame.type === "input_audio_buffer.commit")).toBe(true);
-    await new Promise((resolve) => setTimeout(resolve, 20));
     expect(mockWs.receivedFrames.some((frame) => frame.type === "session.close")).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(mockWs.closeEvents.length).toBeGreaterThan(0);
   });
+
+  it.each(["seed-asr-realtime-2.5-261225", "seed-asr-realtime-2.0"])(
+    "Volcengine %s sends the transcribe extension and does not resolve before session.closed",
+    async (model) => {
+      const mockWs = await startMockVolcengineWsServer({
+        transcript: "Volcengine session lifecycle",
+        closeAckDelayMs: 300,
+      });
+      const session = openCloudSttRealtimeSession({
+        preset: "volcengine",
+        baseUrl: mockWs.wsUrl,
+        model,
+        apiKey: "vk-volcengine-lifecycle-test-1234",
+      });
+
+      await session.open();
+      session.pushPcm16k(createSilentProbePcm16k(400));
+      const pending = session.commit();
+      let settled = false;
+      void pending.then(
+        () => {
+          settled = true;
+        },
+        () => {
+          settled = true;
+        },
+      );
+      await vi.waitFor(() => expect(mockWs.receivedFrames.some((frame) => frame.type === "session.close")).toBe(true));
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(settled).toBe(false);
+
+      await expect(pending).resolves.toMatchObject({
+        preset: "volcengine",
+        model,
+        text: "Volcengine session lifecycle",
+      });
+      expect(mockWs.receivedFrames.filter((frame) => frame.type === "session.close")).toHaveLength(1);
+      await vi.waitFor(() => expect(mockWs.closeEvents.length).toBeGreaterThan(0));
+      const createFrame = mockWs.receivedFrames.find((frame) => frame.type === "session.create")!;
+      expect(createFrame).toMatchObject({
+        session: {
+          audio: { input: { transcription: { model } } },
+        },
+        extension: { request: { mode: "transcribe" } },
+      });
+    },
+  );
 
   it("classifies realtime failures and redacts provider secrets", async () => {
     const secret = "sk-proj-realtime-secret-9999";
