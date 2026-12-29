@@ -879,7 +879,14 @@ test("CI, standalone Nightly, cross-platform runtime, alert, Dependabot, and Cod
   assert.match(platform, /macos-runner:\s+if: inputs\.macos/);
   assert.match(platform, /pnpm install --frozen-lockfile --ignore-scripts/);
   assert.match(platform, /node scripts\/ci\/smoke-platform\.mjs/);
-  assert.match(platform, /src\/storage\/migrations\.test\.ts/);
+  const { parse } = createRequire(new URL("../../apps/desktop/package.json", import.meta.url))("yaml");
+  const { jobs } = parse(platform);
+  for (const os of ["windows", "macos"]) {
+    const step = jobs[os].steps.find((step) => step.run?.includes("src/storage/migrations.test.ts"));
+    assert.ok(step, os);
+    assert.match(step.run, /src\/main\.test\.ts\b/, os);
+    assert.match(step.run, /--maxWorkers=1\b/, os);
+  }
   assert.match(nightly, /--filter @ramulus\/web --filter @ramulus\/desktop --parallel build/);
   assert.match(nightly, /desktop-clients\.mjs stage-check/);
   assert.match(nightly, /name: regression-clients/);
