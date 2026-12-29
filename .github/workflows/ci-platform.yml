@@ -70,8 +70,9 @@ jobs:
         run: pnpm --filter @ramulus/host-service test
       - name: Run CLI tests on Windows
         run: pnpm --filter @ramulus/cli test
+      # Keep the migration suite's disk writes separate from the managed Host subprocesses.
       - name: Run Host SQLite migration and startup tests on Windows
-        run: pnpm --filter @ramulus/host test src/storage/migrations.test.ts src/config.test.ts src/main.test.ts
+        run: pnpm --filter @ramulus/host test src/storage/migrations.test.ts src/config.test.ts src/main.test.ts --maxWorkers=1
       - name: Run Desktop main-process tests on Windows
         run: pnpm --filter @ramulus/desktop test
       - uses: actions/download-artifact@v8

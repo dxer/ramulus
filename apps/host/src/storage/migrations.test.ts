@@ -42,7 +42,9 @@ function createLegacyV17Fixture(dbPath: string): void {
     raw.pragma("journal_mode = WAL");
     raw.pragma("foreign_keys = ON");
     raw.pragma("wal_autocheckpoint = 0");
+    // Seed the legacy schema and rows in one commit. The upgrade still commits each migration separately.
     raw.exec(`
+      BEGIN;
       CREATE TABLE projects (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -132,6 +134,7 @@ function createLegacyV17Fixture(dbPath: string): void {
       )
       .run("att1", "w1", "a1", "deadbeef", "image", "shot.png", "image/png", 1234, 250);
     raw.pragma("user_version = 17");
+    raw.exec("COMMIT");
   } finally {
     raw.close();
   }
