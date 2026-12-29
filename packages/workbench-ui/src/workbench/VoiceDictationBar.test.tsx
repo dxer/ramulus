@@ -54,6 +54,25 @@ afterEach(() => {
 });
 
 describe("VoiceDictationBar streaming captions", () => {
+  it("keeps the locked recording indicators, controls, and interim text in both layouts", () => {
+    for (const compact of [false, true]) {
+      const voice = makeVoice({ interimText: "hello" });
+      const { container, unmount } = renderBar(voice, compact);
+      const dock = container.querySelector<HTMLElement>(".voice-dock");
+
+      expect(dock?.dataset.state).toBe("listening");
+      expect(dock?.querySelector(".voice-pulse-dot")).toBeTruthy();
+      expect(dock?.querySelectorAll(".voice-wave-bar")).toHaveLength(15);
+      expect(dock?.querySelector(".voice-dock-timer")?.textContent).toBe("00:01");
+      const interim = dock?.querySelector(".voice-dock-text.is-interim, .voice-dock-caption-text.is-interim");
+      expect(interim?.textContent).toBe("hello");
+      expect(screen.getByRole("button", { name: "Cancel dictation" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Done" })).toBeTruthy();
+
+      unmount();
+    }
+  });
+
   it("keeps the regular bar free of recording or silence text until interim text arrives", () => {
     const voice = makeVoice({ silenceWarning: true });
     const { container, rerender } = renderBar(voice);
