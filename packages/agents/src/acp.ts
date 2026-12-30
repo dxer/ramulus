@@ -1491,22 +1491,6 @@ function grokTokenCount(value: unknown): number | null {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : null;
 }
 
-/** Reads a model's advertised context window from ACP model metadata (`_meta.totalContextTokens`, e.g. Grok Build). */
-export function acpModelContextWindow(rawModels: unknown, modelId?: string | null): number | null {
-  const source = obj(rawModels);
-  const id = modelId?.trim() || str(source.currentModelId).trim();
-  if (!id) return null;
-  for (const entry of arr(source.availableModels)) {
-    const rec = obj(entry);
-    if (str(rec.modelId) !== id && str(rec.id) !== id) continue;
-    const meta = obj(rec._meta);
-    return grokTokenCount(
-      meta.totalContextTokens ?? meta.contextWindow ?? meta.context_window ?? rec.contextWindow ?? rec.context_window,
-    );
-  }
-  return null;
-}
-
 const GEMINI_DOTENV_LAUNCH_KEYS = new Set([
   "GEMINI_API_KEY",
   "GOOGLE_API_KEY",
@@ -1781,8 +1765,9 @@ class AcpSession implements AgentSession {
   #taskFiles?: TaskFiles;
   #grokTasks: GrokTasks | null = null;
   #grokTurnUsage: NormalizedAcpPromptUsage | null = null;
-  // Grok mirrors one lifecycle on two notification methods, without a stable ID.
-  #grokCompactPhase: "idle" | "started" | "completed" = "idle";
+  #grokWindows?: Map<string, number>;
+  #grokWindowModel = "";
+  #grokCompact: { method: string; before: number | null; after?: number | null } | null = null;
   readonly #env: NodeJS.ProcessEnv;
   #cancelling = false;
   #startedTools = new Set<string>();
@@ -2045,23 +2030,12 @@ class AcpSession implements AgentSession {
             this.#sessionId &&
             (params.sessionId === undefined || params.sessionId === this.#sessionId)
           ) {
-            const current = str(params.currentModelId).trim();
-            if (current || Array.isArray(params.availableModels)) {
-              this.#legacyModels = {
-                ...this.#legacyModels,
-                ...(current ? { currentModelId: current } : {}),
-                ...(Array.isArray(params.availableModels) ? { availableModels: params.availableModels } : {}),
-              };
-              this.#lastContextWindow = acpModelContextWindow(
-                this.#legacyModels,
-                current || selectConfig(this.#configOptions, "model")?.currentValue,
-              );
-            }
+            this.#readGrokWindows(params);
           }
           return;
         }
         if (msg.method === "_x.ai/session/update" || msg.method === "_x.ai/session_notification") {
-          this.#onGrokNotificationUpdate(params, obj(params.update));
+          this.#onGrokNotificationUpdate(msg.method, params);
           return;
         }
       }
@@ -2986,7 +2960,11 @@ class AcpSession implements AgentSession {
         }
       }
       this.#configOptions = configOptions ?? [];
-      this.#legacyModels = this.executor === "grok" && init.modelState ? { ...init.modelState, ...models } : models;
+      this.#legacyModels = models;
+      if (this.executor === "grok") {
+        if (init.modelState) this.#readGrokWindows(init.modelState);
+        this.#readGrokWindows(models);
+      }
       const advertisedModes = (modes?.availableModes ?? []).map((m) => m.id);
       if (advertisedModes.length > 0) {
         this.#modes = advertisedModes;
@@ -3459,9 +3437,9 @@ class AcpSession implements AgentSession {
     }
 
     if (this.executor === "grok") {
-      const activeModelId =
+      const current =
         selectConfig(this.#configOptions, "model")?.currentValue ?? str(this.#legacyModels.currentModelId);
-      this.#lastContextWindow = acpModelContextWindow(this.#legacyModels, activeModelId);
+      if (current) this.#selectGrokWindow(current);
     }
   }
 
@@ -3543,7 +3521,7 @@ class AcpSession implements AgentSession {
     this.#turnContextUsed = null;
     this.#turnUsageCostUsd = null;
     this.#grokTurnUsage = null;
-    this.#grokCompactPhase = "idle";
+    this.#grokCompact = null;
     this.#turn++;
     this.#startedTools.clear();
     this.#toolMeta.clear();
@@ -3634,7 +3612,7 @@ class AcpSession implements AgentSession {
       failure: null as AgentError | null,
       grokResult: null as { summary: string | null } | null,
     };
-    this.#grokCompactPhase = "idle";
+    this.#grokCompact = null;
     this.#compacting = state;
     try {
       const result = await withTimeout(
@@ -3662,7 +3640,14 @@ class AcpSession implements AgentSession {
       if (state.grokResult) {
         // A notification can precede a cancelled or rejected prompt. Publish
         // manual completion only after the matching response has succeeded.
-        if (stopReason !== "end_turn") {
+        const meta = obj(rawResult._meta);
+        if (
+          stopReason !== "end_turn" ||
+          rawResult.error ||
+          meta.error ||
+          meta.errorMessage ||
+          (meta.sessionId !== undefined && meta.sessionId !== this.#sessionId)
+        ) {
           throw new AgentError("protocol_error", `${this.#config.name} did not confirm context compaction`);
         }
         this.#recordCompaction(state.grokResult.summary, state.tokensBefore, state.tokensAfter);
@@ -4909,9 +4894,27 @@ class AcpSession implements AgentSession {
     );
   }
 
-  #onGrokNotificationUpdate(params: JsonObject, upd: JsonObject): void {
+  // Window notifications can be partial. They must never replace the session's model selector.
+  #readGrokWindows(models: JsonObject): void {
+    this.#grokWindows ??= new Map();
+    for (const entry of arr(models.availableModels)) {
+      const model = obj(entry);
+      const id = str(model.modelId).trim();
+      const size = grokTokenCount(obj(model._meta).totalContextTokens);
+      if (id && size !== null) this.#grokWindows.set(id, size);
+    }
+    this.#selectGrokWindow(str(models.currentModelId).trim() || this.#grokWindowModel);
+  }
+
+  #selectGrokWindow(model: string): void {
+    this.#grokWindowModel = model;
+    this.#lastContextWindow = this.#grokWindows?.get(model) ?? null;
+  }
+
+  #onGrokNotificationUpdate(method: string, params: JsonObject): void {
+    const upd = obj(params.update);
     const kind = str(upd.sessionUpdate);
-    if (kind === "goal_updated") {
+    if (kind === "goal_updated" && method === "_x.ai/session/update") {
       const sid = str(params.sessionId) || this.#sessionId;
       if (sid) {
         const parsed = parseGrokGoalUpdate(upd, sid, this.#goal ?? null);
@@ -4927,10 +4930,13 @@ class AcpSession implements AgentSession {
     }
     if ((!this.#core.turnActive && !this.#compacting) || this.#compacting?.completed || this.#compacting?.failure)
       return;
+    const last = this.#grokCompact;
     if (kind === "auto_compact_started") {
-      if (this.#grokCompactPhase === "started") return;
-      this.#grokCompactPhase = "started";
       const tokens = grokTokenCount(upd.tokens_used ?? upd.tokensUsed);
+      // Grok can mirror an entire lifecycle on the other method after it finished.
+      // A new start on the original method still begins a distinct compaction.
+      if (last && (last.after === undefined || (last.method !== method && last.before === tokens))) return;
+      this.#grokCompact = { method, before: tokens };
       const window = grokTokenCount(upd.context_window ?? upd.contextWindow);
       if (window !== null) this.#lastContextWindow = window;
       if (tokens !== null) {
@@ -4948,15 +4954,16 @@ class AcpSession implements AgentSession {
       }
       return;
     }
-    if (kind === "auto_compact_completed" && this.#grokCompactPhase !== "completed") {
+    if (kind === "auto_compact_completed") {
       const before = upd.tokens_before ?? upd.tokensBefore;
       const after = upd.tokens_after ?? upd.tokensAfter;
       const tokensBefore = grokTokenCount(before) ?? this.#compacting?.tokensBefore ?? this.#lastContextUsed;
       const tokensAfter = after === 0 ? 0 : grokTokenCount(after);
       if ((before != null && grokTokenCount(before) === null) || (after != null && tokensAfter === null) || upd.error)
         return;
-      if (this.#grokCompactPhase !== "started" && tokensAfter === null) return;
-      this.#grokCompactPhase = "completed";
+      if ((!last || last.after !== undefined) && tokensAfter === null) return;
+      if (last && last.after === tokensAfter && (before == null || last.before === tokensBefore)) return;
+      this.#grokCompact = { method, before: tokensBefore, after: tokensAfter };
       const summary = str(upd.summary_preview ?? upd.summaryPreview).trim() || null;
       if (this.#compacting) {
         this.#compacting.completed = true;
@@ -5283,9 +5290,7 @@ class AcpSession implements AgentSession {
             }
             const nextModel = extractConfigModelSnapshot(nextOptions);
             if (this.executor === "grok" && nextModel.model !== prevModel.model) {
-              this.#lastContextWindow = nextModel.model
-                ? acpModelContextWindow(this.#legacyModels, nextModel.model)
-                : null;
+              this.#selectGrokWindow(nextModel.model ?? "");
             }
             if (
               nextModel.model !== prevModel.model ||

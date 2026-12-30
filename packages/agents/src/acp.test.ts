@@ -15,7 +15,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   type AcpAgentConfig,
   acpCapabilities,
-  acpModelContextWindow,
   createAcpAdapter,
   geminiConfig,
   normalizeAcpPromptUsage,
@@ -1822,19 +1821,6 @@ describe("ACP adapter", () => {
   });
 
   it("reads Grok model context windows and handles _x.ai auto-compact notifications", async () => {
-    expect(
-      acpModelContextWindow(
-        {
-          currentModelId: "test/large-context-model",
-          availableModels: [
-            { modelId: "test/large-context-model", _meta: { totalContextTokens: 1_000_000 } },
-            { modelId: "test/smaller-context-model", _meta: { totalContextTokens: 983_040 } },
-          ],
-        },
-        "test/large-context-model",
-      ),
-    ).toBe(1_000_000);
-
     const dir = mkdtempSync(join(tmpdir(), "ramulus-grok-compact-"));
     const fakeAcp = join(dir, "fake-grok-acp.mjs");
     writeFileSync(
@@ -1883,6 +1869,8 @@ rl.on("line", (line) => {
         },
       },
     });
+  } else if (f.method === "session/set_model") {
+    send({ jsonrpc: "2.0", id: f.id, result: {} });
   } else if (f.method === "session/prompt") {
     const txt = f.params?.prompt?.[0]?.text || "";
     if (txt.startsWith("/compact")) {
@@ -1893,6 +1881,11 @@ rl.on("line", (line) => {
         notify({ ...done, tokens_after: -1 });
       } else if (txt.endsWith("missing")) {
         notify(done, null);
+      } else if (txt.endsWith("wrong-session") || txt.endsWith("error-meta")) {
+        notify(done);
+        const _meta = txt.endsWith("wrong-session") ? { sessionId: "other" } : { error: "failed" };
+        send({ jsonrpc: "2.0", id: f.id, result: { stopReason: "end_turn", _meta } });
+        return;
       } else if (txt.endsWith("cancelled")) {
         notify(done);
         send({ jsonrpc: "2.0", id: f.id, result: { stopReason: "cancelled" } });
@@ -1924,6 +1917,17 @@ rl.on("line", (line) => {
         notify(done);
         notify(done, "grok-cmp-1", "_x.ai/session/update");
       }
+    }
+    if (txt === "mirrored") {
+      for (const method of ["_x.ai/session/update", "_x.ai/session_notification"]) {
+        notify(start, "grok-cmp-1", method);
+        notify(done, "grok-cmp-1", method);
+      }
+    }
+    if (txt === "goals") {
+      notify({ sessionUpdate: "goal_updated", status: "active", objective: "keep" }, "grok-cmp-1", "_x.ai/session/update");
+      notify({ sessionUpdate: "goal_updated", phase: "cleared" }, null);
+      notify({ sessionUpdate: "goal_updated", phase: "cleared" });
     }
     if (txt === "small") models("small");
     if (txt === "unknown") models("unknown");
@@ -1969,7 +1973,7 @@ rl.on("line", (line) => {
       );
 
       log.events.length = 0;
-      for (const scenario of ["foreign", "missing", "invalid"]) {
+      for (const scenario of ["foreign", "missing", "invalid", "wrong-session", "error-meta"]) {
         await expect(session.compact!(scenario), scenario).rejects.toThrow(/did not confirm/);
         expect(log.of("usage")).toHaveLength(0);
         expect(log.of("context.compacted")).toHaveLength(0);
@@ -1997,12 +2001,24 @@ rl.on("line", (line) => {
       expect(log.of("context.compacted")).toHaveLength(2);
       for (const [prompt, contextWindow] of [
         ["auto", 1_000_000],
+        ["mirrored", 1_000_000],
+        ["goals", 1_000_000],
         ["small", 64000],
+        ["switched", 983_040],
         ["unknown", null],
         ["config", 64000],
         ["meta-only", 64000],
       ] as const) {
         log.events.length = 0;
+        if (prompt === "switched") {
+          // A partial window update must not remove a model from session/new.
+          await expect(
+            session.configureModel!(
+              { model: "test/smaller-context-model", effort: null },
+              { model: "test/large-context-model", effort: null },
+            ),
+          ).resolves.toBe(true);
+        }
         await session.send(text(prompt));
         await log.waitFor("turn.done");
         expect(log.of("usage").at(-1), prompt).toMatchObject({
@@ -2010,7 +2026,9 @@ rl.on("line", (line) => {
           contextWindow,
           contextTokens: 21500,
         });
-        expect(log.of("context.compacted"), prompt).toHaveLength(prompt === "auto" ? 2 : 0);
+        expect(log.of("context.compacted"), prompt).toHaveLength(prompt === "auto" ? 2 : prompt === "mirrored" ? 1 : 0);
+        if (prompt === "mirrored") expect(log.of("usage").filter((event) => event.scope === "context")).toHaveLength(1);
+        if (prompt === "goals") expect(log.of("goal.updated").map((event) => event.goal?.objective)).toEqual(["keep"]);
       }
     } finally {
       await session.close();
