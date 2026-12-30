@@ -1844,8 +1844,14 @@ import { createInterface } from "node:readline";
 const rl = createInterface({ input: process.stdin });
 rl.on("close", () => process.exit(0));
 const send = (f) => process.stdout.write(JSON.stringify(f) + "\\n");
-const notify = (update) =>
-  send({ jsonrpc: "2.0", method: "_x.ai/session_notification", params: { sessionId: "grok-cmp-1", update } });
+const notify = (update, sessionId = "grok-cmp-1", method = "_x.ai/session_notification") =>
+  send({ jsonrpc: "2.0", method, params: { sessionId, update } });
+const done = { sessionUpdate: "auto_compact_completed", tokens_before: 21500, tokens_after: 8200, summary_preview: "kept auth work" };
+const start = { sessionUpdate: "auto_compact_started", tokens_used: 21500, context_window: 1000000 };
+const models = (currentModelId, sessionId = "grok-cmp-1") => send({ jsonrpc: "2.0", method: "_x.ai/models/update",
+  params: { sessionId, currentModelId, availableModels: [
+    { modelId: "small", _meta: { totalContextTokens: 64000 } }, { modelId: "unknown" }
+  ] } });
 rl.on("line", (line) => {
   if (!line.trim()) return;
   const f = JSON.parse(line);
@@ -1880,14 +1886,23 @@ rl.on("line", (line) => {
   } else if (f.method === "session/prompt") {
     const txt = f.params?.prompt?.[0]?.text || "";
     if (txt.startsWith("/compact")) {
-      notify({ sessionUpdate: "auto_compact_started", tokens_used: 21500, context_window: 1000000 });
-      notify({
-        sessionUpdate: "auto_compact_completed",
-        tokens_before: 21500,
-        tokens_after: 8200,
-        elapsed_ms: 120,
-        summary_preview: "kept auth work",
-      });
+      if (txt.endsWith("foreign")) {
+        notify(start, "other");
+        notify(done, "other");
+      } else if (txt.endsWith("invalid")) {
+        notify({ ...done, tokens_after: -1 });
+      } else if (txt.endsWith("missing")) {
+        notify(done, null);
+      } else if (txt.endsWith("cancelled")) {
+        notify(done);
+        send({ jsonrpc: "2.0", id: f.id, result: { stopReason: "cancelled" } });
+        return;
+      } else {
+        notify(start);
+        notify(start, "grok-cmp-1", "_x.ai/session/update");
+        notify(done);
+        notify(done, "grok-cmp-1", "_x.ai/session/update");
+      }
       send({
         jsonrpc: "2.0",
         id: f.id,
@@ -1903,11 +1918,25 @@ rl.on("line", (line) => {
         update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "grok ok" } },
       },
     });
-    notify({
+    if (txt === "auto") {
+      for (let i = 0; i < 2; i++) {
+        notify(start);
+        notify(done);
+        notify(done, "grok-cmp-1", "_x.ai/session/update");
+      }
+    }
+    if (txt === "small") models("small");
+    if (txt === "unknown") models("unknown");
+    if (txt === "config") notify({sessionUpdate: "config_option_update", configOptions: [
+      { id: "model", category: "model", type: "select", name: "Model", currentValue: "small", options: [] }
+    ]}, "grok-cmp-1", "session/update");
+    models("unknown", "other");
+    if (txt !== "meta-only") notify({
       sessionUpdate: "turn_completed",
       stop_reason: "end_turn",
-      usage: { inputTokens: 21000, outputTokens: 500, totalTokens: 21500, cachedReadTokens: 5000 },
+      usage: { inputTokens: 41000, outputTokens: 500, totalTokens: 41500, cachedReadTokens: 5000 },
     });
+    notify({ sessionUpdate: "turn_completed", usage: { inputTokens: 777, outputTokens: 1 } }, "other");
     send({
       jsonrpc: "2.0",
       id: f.id,
@@ -1931,7 +1960,7 @@ rl.on("line", (line) => {
         expect.arrayContaining([
           expect.objectContaining({
             scope: "turn",
-            inputTokens: 21000,
+            inputTokens: 41000,
             outputTokens: 500,
             contextTokens: 21500,
             contextWindow: 1_000_000,
@@ -1940,7 +1969,16 @@ rl.on("line", (line) => {
       );
 
       log.events.length = 0;
-      await session.compact?.("keep auth");
+      for (const scenario of ["foreign", "missing", "invalid"]) {
+        await expect(session.compact!(scenario), scenario).rejects.toThrow(/did not confirm/);
+        expect(log.of("usage")).toHaveLength(0);
+        expect(log.of("context.compacted")).toHaveLength(0);
+      }
+      await expect(session.compact!("cancelled")).rejects.toThrow(/cancelled/);
+      expect(log.of("context.compacted")).toHaveLength(0);
+      await session.compact!("keep auth");
+      await log.waitFor("context.compacted");
+      expect(log.of("usage")).toHaveLength(1);
       expect(log.of("context.compacted")).toEqual([
         { type: "context.compacted", summary: "kept auth work", tokensBefore: 21500, tokensAfter: 8200 },
       ]);
@@ -1954,6 +1992,26 @@ rl.on("line", (line) => {
           }),
         ]),
       );
+      await session.compact!("again");
+      await EventLog.until(() => log.of("context.compacted").length >= 2);
+      expect(log.of("context.compacted")).toHaveLength(2);
+      for (const [prompt, contextWindow] of [
+        ["auto", 1_000_000],
+        ["small", 64000],
+        ["unknown", null],
+        ["config", 64000],
+        ["meta-only", 64000],
+      ] as const) {
+        log.events.length = 0;
+        await session.send(text(prompt));
+        await log.waitFor("turn.done");
+        expect(log.of("usage").at(-1), prompt).toMatchObject({
+          scope: prompt === "meta-only" ? "context" : "turn",
+          contextWindow,
+          contextTokens: 21500,
+        });
+        expect(log.of("context.compacted"), prompt).toHaveLength(prompt === "auto" ? 2 : 0);
+      }
     } finally {
       await session.close();
       await log.waitEnd();
