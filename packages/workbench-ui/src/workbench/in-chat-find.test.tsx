@@ -1489,6 +1489,57 @@ describe("Conversation full-history find, aroundTurn window, jump & CSS.highligh
     }
   });
 
+  it("opens conversation find when focus sits outside .conv but not while typing in another input", async () => {
+    const harness = mountConversationWithClient((base) => base);
+    try {
+      const { container } = await harness.mount();
+      await waitFor(() => expect(container.querySelector(".conv")).toBeTruthy());
+
+      fireEvent.keyDown(document.body, { key: "f", code: "KeyF", ...primaryModifier() });
+      const findInput = await screen.findByPlaceholderText("Find in conversation…");
+      fireEvent.keyDown(findInput, { key: "Escape" });
+      await waitFor(() => expect(screen.queryByPlaceholderText("Find in conversation…")).toBeNull());
+
+      const external = document.createElement("input");
+      document.body.appendChild(external);
+      try {
+        external.focus();
+        fireEvent.keyDown(external, { key: "f", code: "KeyF", ...primaryModifier() });
+        expect(screen.queryByPlaceholderText("Find in conversation…")).toBeNull();
+      } finally {
+        external.remove();
+      }
+    } finally {
+      harness.dispose();
+    }
+  });
+
+  it("shows the user instruction timeline, highlights the latest prompt, and jumps when a tick is clicked", async () => {
+    const harness = mountConversationWithClient((base) => base);
+    const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    const scrollIntoView = vi.fn();
+    try {
+      const { container } = await harness.mount();
+      const timeline = await waitFor(() => {
+        const el = container.querySelector<HTMLElement>(".conv-timeline");
+        expect(el).toBeTruthy();
+        return el!;
+      });
+      await waitFor(() => expect(container.querySelector('[data-msg-role="user"]')).toBeTruthy());
+      const ticks = Array.from(timeline.querySelectorAll<HTMLButtonElement>(".conv-timeline-tick"));
+      expect(ticks.length).toBeGreaterThan(0);
+      expect(ticks.at(-1)?.getAttribute("data-active")).toBe("true");
+      expect(ticks[0]?.querySelector(".conv-timeline-tip-text")?.textContent?.trim().length).toBeGreaterThan(0);
+
+      HTMLElement.prototype.scrollIntoView = scrollIntoView;
+      fireEvent.click(ticks[0]!);
+      await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
+    } finally {
+      HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+      harness.dispose();
+    }
+  });
+
   it("filters local find matches accurately across scopes (all, messages, tools, errors, reasoning) and detaches scroll pin", async () => {
     const harness = mountConversationWithClient((base) => ({
       ...base,

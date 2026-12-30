@@ -11928,6 +11928,152 @@ button.switch-divider-pill:active {
   gap: 5px;
 }
 
+/* ── User instruction timeline (left rail) ─────────────────────────────── */
+.conv-timeline {
+  position: absolute;
+  /* Stay clear of the 36px sidebar peek zone along the window edge. */
+  left: 40px;
+  top: 72px;
+  bottom: 92px;
+  z-index: 7;
+  width: 32px;
+  display: flex;
+  flex-direction: column;
+  pointer-events: none;
+  user-select: none;
+}
+.conv-timeline::before {
+  content: "";
+  position: absolute;
+  left: 1px;
+  top: 2px;
+  bottom: 2px;
+  width: 1px;
+  border-radius: 999px;
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    color-mix(in oklab, var(--text) 16%, transparent) 12%,
+    color-mix(in oklab, var(--text) 16%, transparent) 88%,
+    transparent 100%
+  );
+}
+.conv-timeline-track {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.conv-timeline-tick {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 6px;
+  width: 32px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  appearance: none;
+  cursor: pointer;
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  opacity: 0.62;
+  transition: opacity 140ms var(--ease-standard);
+}
+.conv-timeline-tick-line {
+  display: block;
+  width: 11px;
+  height: 1.5px;
+  margin-left: 1px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--text) 38%, transparent);
+  transition:
+    width 160ms var(--ease-expo),
+    background 140ms var(--ease-standard),
+    box-shadow 140ms var(--ease-standard);
+}
+.conv-timeline-tick[data-active="true"] {
+  opacity: 0.95;
+}
+.conv-timeline-tick[data-active="true"] .conv-timeline-tick-line {
+  width: 17px;
+  background: color-mix(in oklab, var(--brand-accent) 74%, var(--text));
+}
+.conv-timeline-tick:hover,
+.conv-timeline-tick:focus-visible {
+  z-index: 2;
+  opacity: 1;
+  outline: none;
+}
+.conv-timeline-tick:hover .conv-timeline-tick-line,
+.conv-timeline-tick:focus-visible .conv-timeline-tick-line {
+  width: 21px;
+  background: color-mix(in oklab, var(--brand-accent) 82%, var(--text));
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--brand-accent) 14%, transparent);
+}
+.conv-timeline-tip {
+  position: absolute;
+  left: 34px;
+  top: 50%;
+  z-index: 10;
+  width: max-content;
+  max-width: 340px;
+  padding: 10px 12px 11px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--glass-border);
+  background: var(--glass-sheen-pop), var(--glass-pop);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--elevation-pop), var(--glass-highlight);
+  color: var(--text);
+  font-size: var(--text-caption);
+  font-weight: 400;
+  line-height: 1.55;
+  text-align: left;
+  white-space: normal;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(-50%) translateX(-4px) scale(0.98);
+  transform-origin: left center;
+  transition:
+    opacity 140ms var(--ease-standard),
+    transform 160ms var(--ease-expo),
+    visibility 0s linear 160ms;
+}
+.conv-timeline-tick:hover .conv-timeline-tip,
+.conv-timeline-tick:focus-visible .conv-timeline-tip {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(-50%) translateX(0) scale(1);
+  transition-delay: 0s;
+}
+.conv-timeline-tip-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+  line-clamp: 5;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+@media (hover: none), (pointer: coarse) {
+  .conv-timeline {
+    display: none;
+  }
+}
+@container pane (max-width: 960px) {
+  .conv-timeline {
+    display: none;
+  }
+}
+
 /* ── Floating Find-in-Chat Card (Tier 4 glass-pop, concentric radii) ───────── */
 .conv-findbar {
   position: absolute;

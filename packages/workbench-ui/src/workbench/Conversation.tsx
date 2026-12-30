@@ -29,7 +29,7 @@ import {
   permissionModeAvailable,
   unscopeIdentifier,
 } from "@ramulus/core";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, type WheelEvent as ReactWheelEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { formatUserError } from "../errors.ts";
 import { useLocalHostControl } from "../host/use-local-host.ts";
@@ -47,7 +47,7 @@ import { isTouchContextMenu, triggerHaptic } from "../shell/environment.ts";
 import { draftBlobStore } from "../state/draft-store.ts";
 import { panes } from "../state/layout.ts";
 import { answerScope, outboxStore } from "../state/outbox-store.ts";
-import { primaryChord, resolveShortcutEvent } from "../state/shortcuts.ts";
+import { primaryChord, resolveShortcutEvent, type ShortcutId } from "../state/shortcuts.ts";
 import { composerOf, newId, useUi } from "../state/ui-store.ts";
 import { EmptyState } from "../ui/EmptyState.tsx";
 import { formDialog } from "../ui/form-dialog.tsx";
@@ -74,6 +74,7 @@ import {
 import { answerRequest } from "./answer.ts";
 import { Composer, configureOutcomeFromCommand, type SendRequest } from "./Composer.tsx";
 import { formatCompactToast } from "./ContextRing.tsx";
+import { ConversationTimeline, type ConversationTimelinePrompt } from "./ConversationTimeline.tsx";
 import {
   type DraftOrchSelection,
   formatOrchSelectionLabel,
@@ -453,6 +454,16 @@ function linkedDestination(api: ReturnType<typeof useShell>) {
   return api.ui.getState().dest === "companion" ? ("companion" as const) : ("workbench" as const);
 }
 
+function blocksConversationShortcut(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  if (
+    target.closest("input, textarea, select, [contenteditable='true'], [contenteditable=''], .ProseMirror, .cm-editor")
+  ) {
+    return true;
+  }
+  return Boolean(target.closest("[role='dialog'], [aria-modal='true'], .xterm, iframe, webview"));
+}
+
 export const Conversation = memo(function Conversation({ agentId, paneId }: { agentId: string; paneId: string }) {
   const api = useShell();
   const t = useT();
@@ -628,6 +639,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
   const [newerError, setNewerError] = useState<string | null>(null);
   const [returningLatest, setReturningLatest] = useState(false);
   const [latestError, setLatestError] = useState<string | null>(null);
+  const convRootRef = useRef<HTMLDivElement>(null);
   const findInputRef = useRef<HTMLInputElement>(null);
   const threadRef = useRef<ThreadViewHandle>(null);
   const olderBarRef = useRef<HTMLDivElement>(null);
@@ -1284,6 +1296,33 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
     pendingSend: hasNewTurnOptimistic,
     offsetForAnchor: (anchor: ThreadReadingAnchor) => threadRef.current?.offsetForAnchor(anchor),
   });
+
+  const instructionTimeline = useMemo<ConversationTimelinePrompt[]>(() => {
+    const turnIndexById = new Map((threadConv?.turns ?? []).map((turn) => [turn.id, turn.index]));
+    const seen = new Set<string>();
+    const out: ConversationTimelinePrompt[] = [];
+    for (const entry of timeline) {
+      if (entry.k !== "user" || entry.turnOrigin === "auto_resume" || seen.has(entry.id)) continue;
+      const text = entry.item.text.trim();
+      if (!text) continue;
+      seen.add(entry.id);
+      out.push({ id: entry.id, text, turnIndex: turnIndexById.get(entry.item.turnId) ?? null });
+    }
+    return out;
+  }, [threadConv?.turns, timeline]);
+
+  const activeInstructionId = useMemo(() => {
+    if (!instructionTimeline.length) return null;
+    const lastPrompt = instructionTimeline[instructionTimeline.length - 1]?.id ?? null;
+    if (pinned && !conv?.hasNewer) return lastPrompt;
+    if (!readingEntryId) return null;
+    let active: string | null = null;
+    for (const entry of timeline) {
+      if (entry.k === "user" && entry.turnOrigin !== "auto_resume" && entry.item.text.trim()) active = entry.id;
+      if (entry.id === readingEntryId) return active ?? lastPrompt;
+    }
+    return lastPrompt;
+  }, [conv?.hasNewer, instructionTimeline, pinned, readingEntryId, timeline]);
 
   const readingTail = pinned && convReady && !conv?.hasNewer;
   const entries = useReadingWork(agentId, timeline, projected, readingTail, scrollRef);
@@ -2333,26 +2372,19 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
     };
   }, [agentId, api.platform, api.ui, conv?.cached, convReady, hidden, live, scrollRef]);
 
-  const onThreadKeyDown = useCallback(
-    (e: React.KeyboardEvent<HTMLDivElement>) => {
-      if (e.key === "Escape" && findOpen && !e.defaultPrevented) {
-        e.preventDefault();
-        e.stopPropagation();
-        closeFind();
-        return;
-      }
-      const action = resolveShortcutEvent(e, api.ui.getState().prefs.shortcuts, { scopes: ["conversation"] });
+  const runConversationShortcut = useCallback(
+    (e: Pick<KeyboardEvent, "preventDefault" | "stopPropagation">, action: ShortcutId | null) => {
       if (action === "conversation-find") {
         e.preventDefault();
         e.stopPropagation();
         openFind();
-        return;
+        return true;
       }
-      if (action !== "prev-turn" && action !== "next-turn") return;
+      if (action !== "prev-turn" && action !== "next-turn") return false;
       const scroller = scrollRef.current;
-      if (!scroller) return;
+      if (!scroller) return false;
       const anchors = Array.from(scroller.querySelectorAll<HTMLElement>("[data-turn-anchor]"));
-      if (anchors.length === 0) return;
+      if (anchors.length === 0) return false;
       e.preventDefault();
       const sRect = scroller.getBoundingClientRect();
       const scale = threadScrollScale(scroller, sRect.height);
@@ -2362,7 +2394,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
         action === "prev-turn"
           ? tops.findLast((top) => top < currentTop - 16)
           : tops.find((top) => top > currentTop + 24);
-      if (target === undefined) return;
+      if (target === undefined) return false;
       // Stop the live follow loop before giving the browser a scroll target.
       // Otherwise the next streamed line can cancel the shortcut mid-glide.
       const top = Math.max(0, target - 12);
@@ -2371,8 +2403,69 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
         detachForNavigation();
         scroller.scrollTo({ top, behavior: prefersReducedMotion() ? "auto" : "smooth" });
       }
+      return true;
     },
-    [api, closeFind, detachForNavigation, findOpen, jumpToLatest, openFind, scrollRef],
+    [detachForNavigation, jumpToLatest, openFind, scrollRef],
+  );
+
+  const onThreadKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>) => {
+      if (e.key === "Escape" && findOpen && !e.defaultPrevented) {
+        e.preventDefault();
+        e.stopPropagation();
+        closeFind();
+        return;
+      }
+      const action = resolveShortcutEvent(e, api.ui.getState().prefs.shortcuts, { scopes: ["conversation"] });
+      runConversationShortcut(e, action);
+    },
+    [api, closeFind, findOpen, runConversationShortcut],
+  );
+
+  // Conversation shortcuts should follow the active conversation even when focus
+  // sits outside `.conv` (for example on document.body after clicking text).
+  useEffect(() => {
+    if (hidden || !paneFocused) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+      const root = convRootRef.current;
+      const target = e.target as Node | null;
+      if (!root || (target && root.contains(target))) return;
+      if (blocksConversationShortcut(e.target)) return;
+      const state = api.ui.getState();
+      if (
+        api.overlays.hasOverlay() ||
+        state.palette ||
+        state.onboarding ||
+        state.cheatsheet ||
+        state.settings !== null
+      ) {
+        return;
+      }
+      const action = resolveShortcutEvent(e, state.prefs.shortcuts, { scopes: ["conversation"] });
+      if (action) runConversationShortcut(e, action);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [api, hidden, paneFocused, runConversationShortcut]);
+
+  const jumpToInstruction = useCallback(
+    (entryId: string) => {
+      detachForNavigation();
+      threadRef.current?.scrollToEntry(entryId);
+    },
+    [detachForNavigation],
+  );
+
+  const onTimelineWheel = useCallback(
+    (event: ReactWheelEvent<HTMLDivElement>) => {
+      const scroller = scrollRef.current;
+      if (!scroller) return;
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? scroller.clientHeight : 1;
+      scroller.scrollTop += event.deltaY * unit;
+      event.preventDefault();
+    },
+    [scrollRef],
   );
 
   const unresolvedRunIdRef = useRef<string | null>(unresolvedRun?.id ?? null);
@@ -4805,7 +4898,13 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
 
   return (
     /* biome-ignore lint/a11y/noStaticElementInteractions: delegates Cmd/Ctrl+ArrowUp/Down turn jumping, Cmd/Ctrl+F find, and 5-group conversation context menu */
-    <div className="conv" data-executing={executing} onKeyDown={onThreadKeyDown} onContextMenu={onConvContextMenu}>
+    <div
+      className="conv"
+      ref={convRootRef}
+      data-executing={executing}
+      onKeyDown={onThreadKeyDown}
+      onContextMenu={onConvContextMenu}
+    >
       <div
         className="scroll-stage"
         data-shell-swipe="reading"
@@ -5247,6 +5346,12 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
             {historyRecovery}
           </div>
         </div>
+        <ConversationTimeline
+          prompts={instructionTimeline}
+          activeId={activeInstructionId}
+          onJump={jumpToInstruction}
+          onWheel={onTimelineWheel}
+        />
         {conv?.hasNewer && convReady ? (
           <div className="conv-history-bar" role="status">
             <div className="conv-history-pill">
