@@ -4222,6 +4222,20 @@ rl.on("line", (line) => {
         send({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update } });
       const finish = (result) => send({ jsonrpc: "2.0", id: f.id, result });
       if (scenario === "empty") return finish({ stopReason: "end_turn" });
+      if (scenario.startsWith("native-")) {
+        const done = { sessionUpdate: "compaction_update", compactionId: scenario, status: "completed" };
+        const sample = used => update({ sessionUpdate: "usage_update", used, size: 1048576 });
+        if (scenario === "native-late") {
+          update({ ...done, tokensAfter: 9000 });
+          sample(8400);
+        } else {
+          if (scenario === "native-early") sample(9000);
+          if (scenario === "native-summary") sample(46700);
+          if (scenario === "native-explicit") sample(12000);
+          update(scenario === "native-explicit" ? { ...done, tokensAfter: 9000 } : done);
+        }
+        return finish({ stopReason: "end_turn", usage: { totalTokens: 46700, outputTokens: 745 } });
+      }
       if (scenario === "pending") update({ sessionUpdate: "compaction_update", compactionId: "a", status: "in_progress" });
       if (scenario === "help" || scenario === "noop") {
         update({ sessionUpdate: "agent_message_chunk", content: { type: "text",
@@ -4242,6 +4256,11 @@ rl.on("line", (line) => {
         },
       });
       return;
+    }
+    if (txt === "no-sample") {
+      return send({ jsonrpc: "2.0", id: f.id, result: {
+        stopReason: "end_turn", usage: { inputTokens: 8300, outputTokens: 10, totalTokens: 8310 }
+      } });
     }
     const used = txt === "next" ? 33779 : 45045;
     send({
@@ -4318,6 +4337,40 @@ rl.on("line", (line) => {
       log.events.length = 0;
       await session.compact!("reduced");
       expect(await log.waitFor("context.compacted")).toMatchObject({ tokensBefore: 33779, tokensAfter: 30000 });
+
+      for (const [scenario, boundary, next] of [
+        ["native-early", 9000, 9000],
+        ["native-late", 9000, 8400],
+        ["native-explicit", 9000, 9000],
+        ["native-summary", null, null],
+        ["native-empty", null, null],
+      ] as const) {
+        log.events.length = 0;
+        await session.send(text("reset"));
+        await log.waitFor("turn.done");
+        log.events.length = 0;
+        await session.compact!(scenario);
+        await log.waitFor("context.compacted");
+        expect(log.of("context.compacted"), scenario).toEqual([
+          { type: "context.compacted", summary: null, tokensBefore: 45045, tokensAfter: boundary },
+        ]);
+        const order = log.events
+          .filter((event) => event.type === "usage" || event.type === "context.compacted")
+          .map((event) => event.type);
+        const expected =
+          scenario === "native-early"
+            ? ["usage", "context.compacted"]
+            : scenario === "native-late"
+              ? ["context.compacted", "usage"]
+              : ["context.compacted"];
+        expect(order, scenario).toEqual(expected);
+        log.events.length = 0;
+        await session.send(text("no-sample"));
+        await log.waitFor("turn.done");
+        const usage = log.of("usage").at(-1);
+        expect(usage?.scope, scenario).toBe("turn");
+        expect(usage?.contextTokens ?? null, scenario).toBe(next);
+      }
     } finally {
       await session.close();
       rmSync(dir, { recursive: true, force: true });
