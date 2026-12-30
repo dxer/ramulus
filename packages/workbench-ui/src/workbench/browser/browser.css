@@ -3614,6 +3614,9 @@
   pointer-events: auto;
 }
 
+.wbb-remote-voice-wrap + .wbb-remote-ime {
+  display: none;
+}
 .wbb-remote-ime {
   position: absolute;
   left: 50%;
