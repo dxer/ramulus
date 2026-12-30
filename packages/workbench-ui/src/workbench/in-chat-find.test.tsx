@@ -1500,6 +1500,30 @@ describe("Conversation full-history find, aroundTurn window, jump & CSS.highligh
       fireEvent.keyDown(findInput, { key: "Escape" });
       await waitFor(() => expect(screen.queryByPlaceholderText("Find in conversation…")).toBeNull());
 
+      const key = { key: "f", code: "KeyF", ...primaryModifier() };
+      expect(fireEvent.keyDown(document.body, { ...key, isComposing: true })).toBe(true);
+      for (const attr of [
+        { role: "menu" },
+        { role: "dialog" },
+        { role: "textbox" },
+        { contenteditable: "plaintext-only" },
+        { class: "xterm" },
+        { class: "cm-editor" },
+        { class: "conv" },
+        { "data-pane": "another-pane" },
+      ]) {
+        const owner = document.createElement("div");
+        for (const [name, value] of Object.entries(attr)) owner.setAttribute(name, value);
+        const child = document.createElement("button");
+        owner.appendChild(child);
+        document.body.appendChild(owner);
+        try {
+          expect(fireEvent.keyDown(child, key), JSON.stringify(attr)).toBe(true);
+          expect(screen.queryByPlaceholderText("Find in conversation…")).toBeNull();
+        } finally {
+          owner.remove();
+        }
+      }
       const external = document.createElement("input");
       document.body.appendChild(external);
       try {
@@ -1529,11 +1553,15 @@ describe("Conversation full-history find, aroundTurn window, jump & CSS.highligh
       const ticks = Array.from(timeline.querySelectorAll<HTMLButtonElement>(".conv-timeline-tick"));
       expect(ticks.length).toBeGreaterThan(0);
       expect(ticks.at(-1)?.getAttribute("data-active")).toBe("true");
+      expect(timeline.querySelector("[role=tooltip]")).toBeNull();
+      fireEvent.mouseEnter(ticks[0]!);
       expect(ticks[0]?.querySelector(".conv-timeline-tip-text")?.textContent?.trim().length).toBeGreaterThan(0);
+      fireEvent.mouseLeave(ticks[0]!);
+      expect(timeline.querySelector("[role=tooltip]")).toBeNull();
 
       HTMLElement.prototype.scrollIntoView = scrollIntoView;
       fireEvent.click(ticks[0]!);
-      await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
+      await waitFor(() => expect(scrollIntoView).toHaveBeenCalledWith(expect.objectContaining({ block: "start" })));
     } finally {
       HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
       harness.dispose();

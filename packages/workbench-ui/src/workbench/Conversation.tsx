@@ -29,7 +29,7 @@ import {
   permissionModeAvailable,
   unscopeIdentifier,
 } from "@ramulus/core";
-import { memo, type WheelEvent as ReactWheelEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { formatUserError } from "../errors.ts";
 import { useLocalHostControl } from "../host/use-local-host.ts";
@@ -456,12 +456,11 @@ function linkedDestination(api: ReturnType<typeof useShell>) {
 
 function blocksConversationShortcut(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
-  if (
-    target.closest("input, textarea, select, [contenteditable='true'], [contenteditable=''], .ProseMirror, .cm-editor")
-  ) {
-    return true;
-  }
-  return Boolean(target.closest("[role='dialog'], [aria-modal='true'], .xterm, iframe, webview"));
+  return Boolean(
+    target.closest(
+      "input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='textbox'], [role='combobox'], [role='listbox'], [role='dialog'], [role='menu'], [aria-modal='true'], .ProseMirror, .cm-editor, .xterm, iframe, webview",
+    ),
+  );
 }
 
 export const Conversation = memo(function Conversation({ agentId, paneId }: { agentId: string; paneId: string }) {
@@ -1297,33 +1296,6 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
     offsetForAnchor: (anchor: ThreadReadingAnchor) => threadRef.current?.offsetForAnchor(anchor),
   });
 
-  const instructionTimeline = useMemo<ConversationTimelinePrompt[]>(() => {
-    const turnIndexById = new Map((threadConv?.turns ?? []).map((turn) => [turn.id, turn.index]));
-    const seen = new Set<string>();
-    const out: ConversationTimelinePrompt[] = [];
-    for (const entry of timeline) {
-      if (entry.k !== "user" || entry.turnOrigin === "auto_resume" || seen.has(entry.id)) continue;
-      const text = entry.item.text.trim();
-      if (!text) continue;
-      seen.add(entry.id);
-      out.push({ id: entry.id, text, turnIndex: turnIndexById.get(entry.item.turnId) ?? null });
-    }
-    return out;
-  }, [threadConv?.turns, timeline]);
-
-  const activeInstructionId = useMemo(() => {
-    if (!instructionTimeline.length) return null;
-    const lastPrompt = instructionTimeline[instructionTimeline.length - 1]?.id ?? null;
-    if (pinned && !conv?.hasNewer) return lastPrompt;
-    if (!readingEntryId) return null;
-    let active: string | null = null;
-    for (const entry of timeline) {
-      if (entry.k === "user" && entry.turnOrigin !== "auto_resume" && entry.item.text.trim()) active = entry.id;
-      if (entry.id === readingEntryId) return active ?? lastPrompt;
-    }
-    return lastPrompt;
-  }, [conv?.hasNewer, instructionTimeline, pinned, readingEntryId, timeline]);
-
   const readingTail = pinned && convReady && !conv?.hasNewer;
   const entries = useReadingWork(agentId, timeline, projected, readingTail, scrollRef);
   const lastEntryIds = useRef<string[]>([]);
@@ -1821,6 +1793,28 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
     }
     return map;
   }, [conv?.turns]);
+
+  const instructionTimeline = useMemo(() => {
+    const prompts: ConversationTimelinePrompt[] = [];
+    const byEntry = new Map<string, string>();
+    if (!hidden) {
+      let instruction: string | null = null;
+      for (const entry of entries) {
+        if (entry.k === "user" && entry.turnOrigin !== "auto_resume" && !byEntry.has(entry.id)) {
+          const text = entry.item.text.trim();
+          if (text) {
+            instruction = entry.id;
+            prompts.push({ id: entry.id, text, turnIndex: turnIndexById.get(entry.item.turnId) ?? null });
+          }
+        }
+        if (instruction) byEntry.set(entry.id, instruction);
+      }
+    }
+    return { prompts, byEntry };
+  }, [entries, hidden, turnIndexById]);
+  const activeInstructionId = readingTail
+    ? instructionTimeline.prompts.at(-1)?.id
+    : readingEntryId && instructionTimeline.byEntry.get(readingEntryId);
 
   const hasConversationWindow = Boolean(conv?.hasMore || conv?.hasNewer);
   const canRemoteSearch = typeof api.host.client.searchConversation === "function";
@@ -2386,7 +2380,6 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
       if (!scroller) return false;
       const anchors = Array.from(scroller.querySelectorAll<HTMLElement>("[data-turn-anchor]"));
       if (anchors.length === 0) return false;
-      e.preventDefault();
       const sRect = scroller.getBoundingClientRect();
       const scale = threadScrollScale(scroller, sRect.height);
       const currentTop = scroller.scrollTop;
@@ -2396,6 +2389,8 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
           ? tops.findLast((top) => top < currentTop - 16)
           : tops.find((top) => top > currentTop + 24);
       if (target === undefined) return false;
+      e.preventDefault();
+      e.stopPropagation();
       // Stop the live follow loop before giving the browser a scroll target.
       // Otherwise the next streamed line can cancel the shortcut mid-glide.
       const top = Math.max(0, target - 12);
@@ -2411,12 +2406,14 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
 
   const onThreadKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLDivElement>) => {
-      if (e.key === "Escape" && findOpen && !e.defaultPrevented) {
+      if (e.defaultPrevented || e.nativeEvent.isComposing || e.keyCode === 229) return;
+      if (e.key === "Escape" && findOpen) {
         e.preventDefault();
         e.stopPropagation();
         closeFind();
         return;
       }
+      if (blocksConversationShortcut(e.target) || api.overlays.hasOverlay()) return;
       const action = resolveShortcutEvent(e, api.ui.getState().prefs.shortcuts, { scopes: ["conversation"] });
       runConversationShortcut(e, action);
     },
@@ -2430,9 +2427,14 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
       const root = convRootRef.current;
-      const target = e.target as Node | null;
-      if (!root || (target && root.contains(target))) return;
-      if (blocksConversationShortcut(e.target)) return;
+      if (!root || root.closest("[inert], [hidden], [aria-hidden='true']")) return;
+      const target = e.target;
+      if (target instanceof Node && root.contains(target)) return;
+      if (blocksConversationShortcut(target)) return;
+      if (target instanceof Element) {
+        const owner = target.closest("[data-pane]");
+        if (target.closest(".conv") || (owner && owner.getAttribute("data-pane") !== paneId)) return;
+      }
       const state = api.ui.getState();
       if (
         api.overlays.hasOverlay() ||
@@ -2448,25 +2450,34 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [api, hidden, paneFocused, runConversationShortcut]);
+  }, [api, hidden, paneFocused, paneId, runConversationShortcut]);
 
   const jumpToInstruction = useCallback(
     (entryId: string) => {
-      detachForNavigation();
-      threadRef.current?.scrollToEntry(entryId);
+      // The reading anchor is the first visible row. Centering a prompt can
+      // leave the previous turn at the top and highlight the wrong tick.
+      if (threadRef.current?.scrollToEntry(entryId, { block: "start" })) detachForNavigation();
     },
     [detachForNavigation],
   );
 
   const onTimelineWheel = useCallback(
-    (event: ReactWheelEvent<HTMLDivElement>) => {
+    (event: WheelEvent) => {
       const scroller = scrollRef.current;
-      if (!scroller) return;
+      if (!scroller || event.ctrlKey || Math.abs(event.deltaY) < 0.5 || Math.abs(event.deltaX) > Math.abs(event.deltaY))
+        return;
       const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? scroller.clientHeight : 1;
-      scroller.scrollTop += event.deltaY * unit;
+      const limit = scroller.scrollHeight - scroller.clientHeight;
+      if (limit <= 0) return;
       event.preventDefault();
+      const next = scroller.scrollTop + event.deltaY * unit;
+      if (next >= limit && !conv?.hasNewer) jumpToLatest();
+      else {
+        if (event.deltaY < 0) detachForNavigation();
+        scroller.scrollTop = next;
+      }
     },
-    [scrollRef],
+    [conv?.hasNewer, detachForNavigation, jumpToLatest, scrollRef],
   );
 
   const unresolvedRunIdRef = useRef<string | null>(unresolvedRun?.id ?? null);
@@ -5348,8 +5359,9 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
           </div>
         </div>
         <ConversationTimeline
-          prompts={instructionTimeline}
-          activeId={activeInstructionId}
+          key={`timeline-${agentId}`}
+          prompts={instructionTimeline.prompts}
+          activeId={activeInstructionId ?? null}
           onJump={jumpToInstruction}
           onWheel={onTimelineWheel}
         />

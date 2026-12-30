@@ -290,6 +290,7 @@ export interface ThreadActions {
 
 interface ThreadEntryScrollOptions {
   instant?: boolean;
+  block?: "start" | "center";
   scrollToMatch?: (entry: HTMLElement) => boolean;
 }
 
@@ -4861,7 +4862,7 @@ function scrollDomTargetIntoView(targetEl: HTMLElement, opts?: ThreadEntryScroll
   const reduced =
     opts?.instant ||
     (typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches));
-  targetEl.scrollIntoView({ block: "center", behavior: reduced ? "auto" : "smooth" });
+  targetEl.scrollIntoView({ block: opts?.block ?? "center", behavior: reduced ? "auto" : "smooth" });
 }
 
 function mountedEntryOffset(scroller: HTMLElement, anchor: ThreadReadingAnchor): number | undefined {

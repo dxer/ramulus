@@ -11939,19 +11939,31 @@ button.switch-divider-pill:active {
   bottom: 92px;
   z-index: 7;
   width: 32px;
-  display: flex;
+  display: none;
   flex-direction: column;
   pointer-events: none;
   user-select: none;
 }
-.conv-timeline::before {
+@media (hover: hover) and (pointer: fine) {
+  @container pane (min-width: 960px) {
+    :root:not([data-reading-width="wide"], [data-reading-width="full"]) .conv-timeline {
+      display: flex;
+    }
+  }
+  @container pane (min-width: 1140px) {
+    :root[data-reading-width="wide"] .conv-timeline {
+      display: flex;
+    }
+  }
+}
+.conv-timeline:not([data-empty])::before {
   content: "";
   position: absolute;
   left: 1px;
   top: 2px;
   bottom: 2px;
   width: 1px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   pointer-events: none;
   background: linear-gradient(
     to bottom,
@@ -11971,7 +11983,7 @@ button.switch-divider-pill:active {
 .conv-timeline-tick {
   position: relative;
   flex: 1 1 0;
-  min-height: 6px;
+  min-height: 0;
   width: 32px;
   margin: 0;
   padding: 0;
@@ -11986,20 +11998,20 @@ button.switch-divider-pill:active {
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  opacity: 0.62;
-  transition: opacity 140ms var(--ease-standard);
+  opacity: 0.75;
+  transition: opacity var(--motion-feedback) var(--ease-standard);
 }
 .conv-timeline-tick-line {
   display: block;
   width: 11px;
   height: 1.5px;
   margin-left: 1px;
-  border-radius: 999px;
-  background: color-mix(in oklab, var(--text) 38%, transparent);
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--text) 48%, transparent);
   transition:
-    width 160ms var(--ease-expo),
-    background 140ms var(--ease-standard),
-    box-shadow 140ms var(--ease-standard);
+    width var(--motion-surface) var(--ease-expo),
+    background var(--motion-feedback) var(--ease-standard),
+    box-shadow var(--motion-feedback) var(--ease-standard);
 }
 .conv-timeline-tick[data-active="true"] {
   opacity: 0.95;
@@ -12008,13 +12020,13 @@ button.switch-divider-pill:active {
   width: 17px;
   background: color-mix(in oklab, var(--brand-accent) 74%, var(--text));
 }
-.conv-timeline-tick:hover,
+.conv-timeline-tick[aria-describedby],
 .conv-timeline-tick:focus-visible {
   z-index: 2;
   opacity: 1;
   outline: none;
 }
-.conv-timeline-tick:hover .conv-timeline-tick-line,
+.conv-timeline-tick[aria-describedby] .conv-timeline-tick-line,
 .conv-timeline-tick:focus-visible .conv-timeline-tick-line {
   width: 21px;
   background: color-mix(in oklab, var(--brand-accent) 82%, var(--text));
@@ -12040,22 +12052,8 @@ button.switch-divider-pill:active {
   line-height: 1.55;
   text-align: left;
   white-space: normal;
-  opacity: 0;
-  visibility: hidden;
   pointer-events: none;
-  transform: translateY(-50%) translateX(-4px) scale(0.98);
-  transform-origin: left center;
-  transition:
-    opacity 140ms var(--ease-standard),
-    transform 160ms var(--ease-expo),
-    visibility 0s linear 160ms;
-}
-.conv-timeline-tick:hover .conv-timeline-tip,
-.conv-timeline-tick:focus-visible .conv-timeline-tip {
-  opacity: 1;
-  visibility: visible;
-  transform: translateY(-50%) translateX(0) scale(1);
-  transition-delay: 0s;
+  transform: translateY(-50%);
 }
 .conv-timeline-tip-text {
   display: -webkit-box;
@@ -12065,14 +12063,16 @@ button.switch-divider-pill:active {
   overflow: hidden;
   overflow-wrap: anywhere;
 }
-@media (hover: none), (pointer: coarse) {
-  .conv-timeline {
-    display: none;
+@media (prefers-reduced-motion: reduce) {
+  .conv-timeline-tick,
+  .conv-timeline-tick-line {
+    transition: none;
   }
 }
-@container pane (max-width: 960px) {
-  .conv-timeline {
-    display: none;
+@media (prefers-reduced-transparency: reduce) {
+  .conv-timeline-tip {
+    background: var(--surface);
+    backdrop-filter: none;
   }
 }
 
