@@ -15,6 +15,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   type AcpAgentConfig,
   acpCapabilities,
+  acpModelContextWindow,
   createAcpAdapter,
   geminiConfig,
   normalizeAcpPromptUsage,
@@ -1817,6 +1818,146 @@ describe("ACP adapter", () => {
     } finally {
       await session.close();
       await log.waitEnd();
+    }
+  });
+
+  it("reads Grok model context windows and handles _x.ai auto-compact notifications", async () => {
+    expect(
+      acpModelContextWindow(
+        {
+          currentModelId: "test/large-context-model",
+          availableModels: [
+            { modelId: "test/large-context-model", _meta: { totalContextTokens: 1_000_000 } },
+            { modelId: "test/smaller-context-model", _meta: { totalContextTokens: 983_040 } },
+          ],
+        },
+        "test/large-context-model",
+      ),
+    ).toBe(1_000_000);
+
+    const dir = mkdtempSync(join(tmpdir(), "ramulus-grok-compact-"));
+    const fakeAcp = join(dir, "fake-grok-acp.mjs");
+    writeFileSync(
+      fakeAcp,
+      `#!/usr/bin/env node
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+rl.on("close", () => process.exit(0));
+const send = (f) => process.stdout.write(JSON.stringify(f) + "\\n");
+const notify = (update) =>
+  send({ jsonrpc: "2.0", method: "_x.ai/session_notification", params: { sessionId: "grok-cmp-1", update } });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const f = JSON.parse(line);
+  if (f.method === "initialize") {
+    send({ jsonrpc: "2.0", id: f.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+  } else if (f.method === "session/new") {
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: "grok-cmp-1",
+        update: {
+          sessionUpdate: "available_commands_update",
+          availableCommands: [{ name: "compact", description: "Compress conversation history" }],
+        },
+      },
+    });
+    send({
+      jsonrpc: "2.0",
+      id: f.id,
+      result: {
+        sessionId: "grok-cmp-1",
+        models: {
+          currentModelId: "test/large-context-model",
+          availableModels: [
+            { modelId: "test/large-context-model", name: "Test Large", _meta: { totalContextTokens: 1000000 } },
+            { modelId: "test/smaller-context-model", name: "Test Smaller", _meta: { totalContextTokens: 983040 } },
+          ],
+        },
+      },
+    });
+  } else if (f.method === "session/prompt") {
+    const txt = f.params?.prompt?.[0]?.text || "";
+    if (txt.startsWith("/compact")) {
+      notify({ sessionUpdate: "auto_compact_started", tokens_used: 21500, context_window: 1000000 });
+      notify({
+        sessionUpdate: "auto_compact_completed",
+        tokens_before: 21500,
+        tokens_after: 8200,
+        elapsed_ms: 120,
+        summary_preview: "kept auth work",
+      });
+      send({
+        jsonrpc: "2.0",
+        id: f.id,
+        result: { stopReason: "end_turn", _meta: { sessionId: "grok-cmp-1", totalTokens: 0 } },
+      });
+      return;
+    }
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: "grok-cmp-1",
+        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "grok ok" } },
+      },
+    });
+    notify({
+      sessionUpdate: "turn_completed",
+      stop_reason: "end_turn",
+      usage: { inputTokens: 21000, outputTokens: 500, totalTokens: 21500, cachedReadTokens: 5000 },
+    });
+    send({
+      jsonrpc: "2.0",
+      id: f.id,
+      result: { stopReason: "end_turn", _meta: { sessionId: "grok-cmp-1", totalTokens: 21500 } },
+    });
+  }
+});
+`,
+    );
+    chmodSync(fakeAcp, 0o755);
+
+    const adapter = createAcpAdapter(requireAcpAgent("grok"), {
+      env: { ...process.env, GROK_HOME: join(dir, "grok-home"), [binaryOverrideVar("grok")]: fakeAcp },
+    });
+    const session = await adapter.start(startOptions(dir, { permissionMode: "auto" }));
+    const log = new EventLog(session);
+    try {
+      await session.send({ text: "hello", mentions: [] });
+      await log.waitFor("turn.done");
+      expect(log.of("usage")).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            scope: "turn",
+            inputTokens: 21000,
+            outputTokens: 500,
+            contextTokens: 21500,
+            contextWindow: 1_000_000,
+          }),
+        ]),
+      );
+
+      log.events.length = 0;
+      await session.compact?.("keep auth");
+      expect(log.of("context.compacted")).toEqual([
+        { type: "context.compacted", summary: "kept auth work", tokensBefore: 21500, tokensAfter: 8200 },
+      ]);
+      expect(log.of("usage")).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            scope: "context",
+            inputTokens: 21500,
+            contextTokens: 21500,
+            contextWindow: 1_000_000,
+          }),
+        ]),
+      );
+    } finally {
+      await session.close();
+      await log.waitEnd();
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 
