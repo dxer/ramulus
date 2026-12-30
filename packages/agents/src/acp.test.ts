@@ -4217,14 +4217,22 @@ rl.on("line", (line) => {
   } else if (f.method === "session/prompt") {
     const txt = f.params?.prompt?.[0]?.text || "";
     if (txt.startsWith("/compact")) {
-      send({
-        jsonrpc: "2.0",
-        method: "session/update",
-        params: {
-          sessionId: "agy-cmp-1",
-          update: { sessionUpdate: "usage_update", used: 46700, size: 1048576 },
-        },
-      });
+      const scenario = txt.slice(8).trim();
+      const update = (update, sessionId = "agy-cmp-1") =>
+        send({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update } });
+      const finish = (result) => send({ jsonrpc: "2.0", id: f.id, result });
+      if (scenario === "empty") return finish({ stopReason: "end_turn" });
+      if (scenario === "pending") update({ sessionUpdate: "compaction_update", compactionId: "a", status: "in_progress" });
+      if (scenario === "help" || scenario === "noop") {
+        update({ sessionUpdate: "agent_message_chunk", content: { type: "text",
+          text: scenario === "help" ? "Usage: /compact [instructions]" : "本次未执行压缩，对话内容过短。" } });
+      }
+      const used = scenario === "reduced" || scenario === "cancelled" ? 30000 : 46700;
+      update({ sessionUpdate: "usage_update", used, size: 1048576 }, scenario === "foreign" ? "elsewhere" : "agy-cmp-1");
+      if (scenario === "usage-only" || scenario === "reduced") return finish({ stopReason: "end_turn" });
+      if (scenario === "refusal" || scenario === "cancelled") return finish({ stopReason: scenario });
+      if (scenario === "error") return finish({ stopReason: "end_turn", _meta: { error: "failed" } });
+      if (scenario === "mismatch") return finish({ stopReason: "end_turn", usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } });
       send({
         jsonrpc: "2.0",
         id: f.id,
@@ -4269,7 +4277,23 @@ rl.on("line", (line) => {
       await log.waitFor("turn.done");
       log.events.length = 0;
 
-      await session.compact?.();
+      for (const scenario of [
+        "help",
+        "noop",
+        "empty",
+        "foreign",
+        "usage-only",
+        "mismatch",
+        "refusal",
+        "error",
+        "cancelled",
+        "pending",
+      ]) {
+        await expect(session.compact!(scenario), scenario).rejects.toThrow();
+        expect(log.of("context.compacted"), scenario).toHaveLength(0);
+        expect(log.of("usage"), scenario).toHaveLength(0);
+      }
+      await session.compact!();
       expect(await log.waitFor("context.compacted")).toEqual({
         type: "context.compacted",
         summary: null,
@@ -4291,6 +4315,9 @@ rl.on("line", (line) => {
           }),
         ]),
       );
+      log.events.length = 0;
+      await session.compact!("reduced");
+      expect(await log.waitFor("context.compacted")).toMatchObject({ tokensBefore: 33779, tokensAfter: 30000 });
     } finally {
       await session.close();
       rmSync(dir, { recursive: true, force: true });
