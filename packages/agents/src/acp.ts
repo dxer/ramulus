@@ -3625,18 +3625,28 @@ class AcpSession implements AgentSession {
         throw new AgentError("invalid_request", text);
       }
       if (!state.completed) {
-        // Some slash implementations emit only usage_update. A normal prompt
-        // response alone can also be a refusal or a command usage message.
-        if (
-          state.pendingId ||
-          state.tokensAfter === null ||
-          state.tokensBefore === null ||
-          state.tokensAfter >= state.tokensBefore ||
-          stopReason !== "end_turn"
-        ) {
-          throw new AgentError("protocol_error", `${this.#config.name} did not confirm context compaction`);
+        // Antigravity `/compact` ends the turn without a compaction_update; the
+        // reduced context usage is first reported by the next prompt.
+        if (this.executor === "agy" && stopReason === "end_turn" && state.pendingId === null) {
+          const confirmedAfter =
+            state.tokensAfter !== null && state.tokensBefore !== null && state.tokensAfter < state.tokensBefore
+              ? state.tokensAfter
+              : null;
+          this.#recordCompaction(compactSubagentSummary(text) || null, state.tokensBefore, confirmedAfter);
+        } else {
+          // Some slash implementations emit only usage_update. A normal prompt
+          // response alone can also be a refusal or a command usage message.
+          if (
+            state.pendingId ||
+            state.tokensAfter === null ||
+            state.tokensBefore === null ||
+            state.tokensAfter >= state.tokensBefore ||
+            stopReason !== "end_turn"
+          ) {
+            throw new AgentError("protocol_error", `${this.#config.name} did not confirm context compaction`);
+          }
+          this.#recordCompaction(compactSubagentSummary(text), state.tokensBefore, state.tokensAfter);
         }
-        this.#recordCompaction(compactSubagentSummary(text), state.tokensBefore, state.tokensAfter);
       }
     } catch (error) {
       if (error instanceof AgentError) throw error;
@@ -5502,6 +5512,13 @@ class AcpSession implements AgentSession {
         const costObj = obj(rawUpdate.cost);
         const costUsd = num(costObj.amount);
         if (size !== null) this.#lastContextWindow = size;
+        // Antigravity reports the compaction request's token usage during `/compact`,
+        // not the post-compaction context size; the next prompt reports the real size.
+        const agyCompactionRequest =
+          this.executor === "agy" &&
+          this.#compacting !== null &&
+          (this.#compacting.tokensBefore === null || used >= this.#compacting.tokensBefore);
+        if (agyCompactionRequest) return;
         if (used > 0 || this.#core.turnActive || this.#compacting) this.#lastContextUsed = used;
         if (this.#compacting && used > 0) this.#compacting.tokensAfter = used;
         if (this.#core.turnActive) {

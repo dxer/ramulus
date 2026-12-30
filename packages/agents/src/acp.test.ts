@@ -4179,6 +4179,124 @@ rl.on("line", (line) => {
     }
   });
 
+  it("completes Antigravity /compact when the compaction request usage exceeds the pre-compaction context", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ramulus-agy-compact-"));
+    const fakeAcp = join(dir, "fake-agy-compact.mjs");
+    writeFileSync(
+      fakeAcp,
+      `#!/usr/bin/env node
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+rl.on("close", () => process.exit(0));
+const send = (f) => process.stdout.write(JSON.stringify(f) + "\\n");
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const f = JSON.parse(line);
+  if (f.method === "initialize") {
+    send({ jsonrpc: "2.0", id: f.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+  } else if (f.method === "session/new") {
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: "agy-cmp-1",
+        update: {
+          sessionUpdate: "available_commands_update",
+          availableCommands: [{ name: "compact", description: "Compact conversation" }],
+        },
+      },
+    });
+    send({
+      jsonrpc: "2.0",
+      id: f.id,
+      result: {
+        sessionId: "agy-cmp-1",
+        modes: { currentModeId: "auto", availableModes: [{ id: "auto", name: "Auto" }] },
+      },
+    });
+  } else if (f.method === "session/prompt") {
+    const txt = f.params?.prompt?.[0]?.text || "";
+    if (txt.startsWith("/compact")) {
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: "agy-cmp-1",
+          update: { sessionUpdate: "usage_update", used: 46700, size: 1048576 },
+        },
+      });
+      send({
+        jsonrpc: "2.0",
+        id: f.id,
+        result: {
+          stopReason: "end_turn",
+          usage: { inputTokens: 2965, outputTokens: 745, cachedReadTokens: 42990, totalTokens: 46700 },
+        },
+      });
+      return;
+    }
+    const used = txt === "next" ? 33779 : 45045;
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: "agy-cmp-1",
+        update: { sessionUpdate: "usage_update", used, size: 1048576 },
+      },
+    });
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: "agy-cmp-1",
+        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "OK" } },
+      },
+    });
+    send({ jsonrpc: "2.0", id: f.id, result: { stopReason: "end_turn" } });
+  }
+});
+`,
+    );
+    chmodSync(fakeAcp, 0o755);
+
+    const adapter = createAcpAdapter(requireAcpAgent("agy"), {
+      env: { ...process.env, [binaryOverrideVar("agy")]: fakeAcp },
+    });
+    const session = await adapter.start(startOptions(dir, { permissionMode: "auto" }));
+    const log = new EventLog(session);
+    try {
+      await session.send({ text: "hello", mentions: [] });
+      await log.waitFor("turn.done");
+      log.events.length = 0;
+
+      await session.compact?.();
+      expect(await log.waitFor("context.compacted")).toEqual({
+        type: "context.compacted",
+        summary: null,
+        tokensBefore: 45045,
+        tokensAfter: null,
+      });
+      expect(log.of("usage")).toHaveLength(0);
+
+      log.events.length = 0;
+      await session.send({ text: "next", mentions: [] });
+      await log.waitFor("turn.done");
+      expect(log.of("usage")).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            scope: "context",
+            inputTokens: 33779,
+            contextTokens: 33779,
+            contextWindow: 1048576,
+          }),
+        ]),
+      );
+    } finally {
+      await session.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("normalizes descending/unsorted effort lists, derives Devin family efforts accurately, prewarms ACP efforts in one session, fixes Hermes sessionOnlyModel, prevents unknown->ready false positives, and prefers newer handshake versions", async () => {
     // 1. Effort normalization: Grok descending, OpenCode default-at-end + *-fast factored into supportsFast
     expect(normalizeEffortOptions(["xhigh", "high", "medium", "low"], "high")).toEqual({
